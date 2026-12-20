@@ -1731,7 +1731,7 @@ html, body, #app {
 }
 
 /* ---------- 1. FULL-BLEED ANIME KEY-ART TITLE SCREEN (North Star #3) ---------- */
-.title-screen {
+.title-screen:not(.hidden) {
   padding: 0 !important;
   background: #0b1d3a !important;
   display: flex !important;
@@ -2234,7 +2234,7 @@ html, body, #app {
 }
 
 /* ---------- 5. FULL-SCREEN MOBILE ANIME BATTLE LAYOUT & SLANTED HUD (North Star #1 & #2) ---------- */
-.battle-overlay {
+.battle-overlay:not(.hidden) {
   display: flex !important;
   flex-direction: column !important;
   background: #071327 !important;
@@ -2507,3 +2507,10 @@ html, body, #app {
 .garage-modal .preview-stage canvas { max-width: 215px !important; }
 .garage-modal .mem-banner { background: linear-gradient(90deg, #0284c7, #1d4ed8) !important; color: #ffffff !important; }
 .garage-modal .nickname-row input { background: rgba(11, 29, 58, 0.95) !important; color: #ffffff !important; border: 1.5px solid #38bdf8 !important; }
+
+
+/* NUCLEAR HIDDEN GUARD */
+.hidden, .overlay.hidden, .title-screen.hidden, .battle-overlay.hidden {
+  display: none !important;
+  pointer-events: none !important;
+}
