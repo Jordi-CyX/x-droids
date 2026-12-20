@@ -35,10 +35,10 @@
           }
         }
         if (this.ctx && this.ctx.state === 'suspended') {
-          this.ctx.resume().catch(() => {});
+          try { const r = this.ctx.resume(); if (r && typeof r.catch === 'function') r.catch(() => {}); } catch (e) {}
         }
         if (this.activeAudio && this.activeAudio.paused && !this.muted) {
-          this.activeAudio.play().catch(() => {});
+          try { const p = this.activeAudio.play(); if (p && typeof p.catch === 'function') p.catch(() => {}); } catch (e) {}
         }
       } catch (e) {}
     }
@@ -51,7 +51,7 @@
       Object.values(this.players).forEach((el) => {
         el.muted = this.muted;
         if (!this.muted && el === this.activeAudio && el.paused) {
-          el.play().catch(() => {});
+          try { const p = el.play(); if (p && typeof p.catch === 'function') p.catch(() => {}); } catch (e) {}
         }
       });
     }
@@ -61,7 +61,7 @@
       const canonical = key === 'world' ? 'town' : key;
       if (this.currentTrack === canonical && this.activeAudio) {
         if (!this.muted && this.activeAudio.paused && this.unlocked) {
-          this.activeAudio.play().catch(() => {});
+          try { const p = this.activeAudio.play(); if (p && typeof p.catch === 'function') p.catch(() => {}); } catch (e) {}
         }
         return;
       }
@@ -89,7 +89,7 @@
       next.muted = this.muted;
       this.activeAudio = next;
       if (!this.muted && this.unlocked) {
-        next.play().catch(() => {});
+        try { const p = next.play(); if (p && typeof p.catch === 'function') p.catch(() => {}); } catch (e) {}
       }
     }
 

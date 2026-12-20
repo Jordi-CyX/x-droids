@@ -127,10 +127,13 @@
         const raw = localStorage.getItem(SAVE_KEY);
         if (!raw) return false;
         const parsed = JSON.parse(raw);
+        const def = createDefaultState();
         this.state = {
-          ...createDefaultState(),
+          ...def,
           ...parsed,
-          settings: { ...createDefaultState().settings, ...(parsed.settings || {}) }
+          player: { ...def.player, ...(parsed.player || {}) },
+          settings: { ...def.settings, ...(parsed.settings || {}) },
+          squad: Array.isArray(parsed.squad) && parsed.squad.length ? parsed.squad : def.squad
         };
         this.state.player.px = this.state.player.x;
         this.state.player.py = this.state.player.y;
@@ -304,6 +307,7 @@
           AUDIO.playSfx('click');
           const targetId = btn.dataset.close;
           document.getElementById(targetId).classList.add('hidden');
+          if (targetId === 'garageOverlay' || targetId === 'deckOverlay') AUDIO.startMusic('town');
           this.updateHUD();
         });
       });

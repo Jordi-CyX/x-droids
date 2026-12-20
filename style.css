@@ -1675,7 +1675,9 @@ html, body {
 
 /* ==================== GPU-ACCELERATED 60FPS ANIMATIONS ==================== */
 @keyframes ctaPulse {
-  0%, 100% { transform: scale(1); box-shadow: 0 4px 16px rgba(217, 119, 6, 0.42), inset 0 1px 0 rgba(254, 243, 199, 0.4); }
+  0%, 100% { box-shadow: 0 4px 16px rgba(217, 119, 6, 0.42), inset 0 1px 0 rgba(254, 243, 199, 0.4); }
+  50% { box-shadow: 0 6px 26px rgba(34, 211, 238, 0.62), inset 0 1px 0 rgba(254, 243, 199, 0.6); }
+}
   50% { transform: scale(1.03); box-shadow: 0 6px 24px rgba(34, 211, 238, 0.52), inset 0 1px 0 rgba(254, 243, 199, 0.55); }
 }
 
@@ -1686,7 +1688,6 @@ html, body {
 
 #btnNewGame {
   animation: ctaPulse 2.2s ease-in-out infinite;
-  will-change: transform;
 }
 
 .overlay-card, .modal-card, .modal-panel, .dialogue-box {
