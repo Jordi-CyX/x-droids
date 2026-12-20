@@ -483,6 +483,41 @@
       ctx.restore();
     }
 
+    // Broken Part Smoke & Electric Sparks
+    if (opts.brokenParts) {
+      const zones = [
+        ['optic', 0, -34],
+        ['lArm', -24, -4],
+        ['rArm', 24, -4],
+        ['legs', 0, 26]
+      ];
+      const tm = opts.time || 0;
+      zones.forEach(([slot, zx, zy], zi) => {
+        if (!opts.brokenParts[slot]) return;
+        ctx.save();
+        for (let s = 0; s < 3; s++) {
+          const prog = (tm * 0.9 + s * 0.33 + zi * 0.19) % 1;
+          ctx.globalAlpha = (1 - prog) * 0.55;
+          ctx.fillStyle = s % 2 === 0 ? '#334155' : '#64748b';
+          ctx.beginPath();
+          ctx.arc(zx + Math.sin(tm * 3 + s * 2) * 5, zy - prog * 24, 4 + prog * 6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // Flickering orange-yellow spark
+        if (Math.sin(tm * 18 + zi * 3.1) > 0.35) {
+          ctx.globalAlpha = 0.92;
+          ctx.strokeStyle = '#fde047';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(zx - 6, zy - 4);
+          ctx.lineTo(zx + 2, zy + 1);
+          ctx.lineTo(zx + 7, zy - 6);
+          ctx.stroke();
+        }
+        ctx.restore();
+      });
+    }
+
     // Hit Flash
     if (opts.hitFlash > 0) {
       ctx.save();
@@ -1338,6 +1373,58 @@
           this.drawInteriorWorkshop(ctx, map, T, time);
         }
       }
+
+      // 2.5 Always draw visible animated Door / Portal Mats & Terminal pads (even over painted maps!)
+      (map.doors || []).forEach((d) => {
+        const dx = d.x * T;
+        const dy = d.y * T;
+        const pulse = 0.5 + 0.5 * Math.sin(time * 4.5);
+        const isExit = (d.label || '').toLowerCase().includes('exit');
+        ctx.save();
+        // Glowing floor portal pad
+        ctx.fillStyle = isExit ? `rgba(250, 204, 21, ${0.26 + pulse * 0.22})` : `rgba(56, 189, 248, ${0.26 + pulse * 0.22})`;
+        ctx.strokeStyle = isExit ? '#facc15' : '#38bdf8';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.roundRect(dx + 4, dy + 6, T - 8, T - 12, 8);
+        ctx.fill();
+        ctx.stroke();
+
+        // Bouncing directional chevron & pill badge
+        const bob = Math.sin(time * 5.2) * 3;
+        const badgeText = isExit ? 'EXIT ▼' : 'ENTER ▲';
+        ctx.font = '900 9.5px system-ui';
+        const bw = Math.ceil(ctx.measureText(badgeText).width) + 12;
+        const bx = dx + T / 2;
+        const by = dy + (isExit ? -4 : T + 6) + bob;
+        ctx.fillStyle = isExit ? 'rgba(120, 53, 15, 0.94)' : 'rgba(12, 34, 68, 0.94)';
+        ctx.beginPath();
+        ctx.roundRect(bx - bw / 2, by - 9, bw, 18, 9);
+        ctx.fill();
+        ctx.strokeStyle = isExit ? '#fde047' : '#38bdf8';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(badgeText, bx, by + 0.5);
+        ctx.restore();
+      });
+
+      (map.terminals || []).forEach((t) => {
+        const tx = t.x * T + T / 2;
+        const ty = t.y * T + T / 2;
+        const pulse = 0.5 + 0.5 * Math.sin(time * 3.6);
+        ctx.save();
+        ctx.strokeStyle = `rgba(56, 189, 248, ${0.45 + pulse * 0.4})`;
+        ctx.fillStyle = 'rgba(14, 165, 233, 0.16)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(tx, ty, 15 + pulse * 3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      });
 
       // 3. Tap-to-walk target indicator
       if (state.walkTarget) {

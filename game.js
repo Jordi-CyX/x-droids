@@ -594,18 +594,39 @@
       const map = MAPS[this.state.currentMap];
       if (tx < 0 || ty < 0 || tx >= map.w || ty >= map.h) return;
 
-      const hit = this.findInteractableAt(map, tx, ty);
+      // 1. Direct interactable hit, OR head-tap on a 1.5-tile-tall sprite (ty + 1), OR adjacent door tap
+      let hit = this.findInteractableAt(map, tx, ty);
+      if (!hit && ty + 1 < map.h) {
+        const below = this.findInteractableAt(map, tx, ty + 1);
+        if (below && below.kind !== 'door') hit = below;
+      }
+      // Building footprint tap -> route to that building's door!
+      if (!hit && map.buildings && map.doors) {
+        const bld = map.buildings.find(b => tx >= b.x && tx < b.x + b.w && ty >= b.y && ty < b.y + b.h);
+        if (bld) {
+          const bDoor = map.doors.find(d => d.x === bld.doorX);
+          if (bDoor) hit = { kind: 'door', obj: bDoor, x: bDoor.x, y: bDoor.y, label: bDoor.label };
+        }
+      }
+      // Generous door hitbox (within 1 tile of a door if tapped tile is unwalkable or adjacent to exit)
+      if (!hit && map.doors) {
+        const nearDoor = map.doors.find(d => Math.abs(d.x - tx) + Math.abs(d.y - ty) <= 1 && !this.isWalkable(map, tx, ty));
+        if (nearDoor) hit = { kind: 'door', obj: nearDoor, x: nearDoor.x, y: nearDoor.y, label: nearDoor.label };
+      }
+
       if (hit) {
-        const dist = Math.abs(this.state.player.x - tx) + Math.abs(this.state.player.y - ty);
+        const hx = hit.x;
+        const hy = hit.y;
+        const dist = Math.abs(this.state.player.x - hx) + Math.abs(this.state.player.y - hy);
         if (hit.kind === 'door') {
           if (dist === 0) {
             this.executeInteraction(hit);
             return;
           }
-          const path = this.bfsPath(map, this.state.player.x, this.state.player.y, tx, ty, false);
+          const path = this.bfsPath(map, this.state.player.x, this.state.player.y, hx, hy, false);
           if (path.length) {
             this.state.walkPath = path;
-            this.state.walkTarget = { x: tx, y: ty };
+            this.state.walkTarget = { x: hx, y: hy };
             this.state.pendingInteract = hit;
           }
           return;
@@ -614,7 +635,7 @@
           this.executeInteraction(hit);
           return;
         }
-        const path = this.bfsPath(map, this.state.player.x, this.state.player.y, tx, ty, true);
+        const path = this.bfsPath(map, this.state.player.x, this.state.player.y, hx, hy, true);
         if (path.length) {
           this.state.walkPath = path;
           this.state.walkTarget = path[path.length - 1];
@@ -623,13 +644,31 @@
         return;
       }
 
-      if (this.isWalkable(map, tx, ty)) {
-        const path = this.bfsPath(map, this.state.player.x, this.state.player.y, tx, ty, false);
-        if (path.length) {
-          this.state.walkPath = path;
-          this.state.walkTarget = { x: tx, y: ty };
-          this.state.pendingInteract = null;
+      // 2. Walkable tile or nearest walkable tile within radius 2
+      let goalX = tx, goalY = ty;
+      if (!this.isWalkable(map, goalX, goalY)) {
+        let best = null, bestD = 99;
+        for (let dy = -2; dy <= 2; dy++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            const nx = tx + dx, ny = ty + dy;
+            const d = Math.abs(dx) + Math.abs(dy);
+            if (d > 0 && d < bestD && this.isWalkable(map, nx, ny)) {
+              bestD = d;
+              best = { x: nx, y: ny };
+            }
+          }
         }
+        if (!best) return;
+        goalX = best.x;
+        goalY = best.y;
+      }
+
+      const path = this.bfsPath(map, this.state.player.x, this.state.player.y, goalX, goalY, false);
+      if (path.length) {
+        this.state.walkPath = path;
+        this.state.walkTarget = { x: goalX, y: goalY };
+        const endDoor = (map.doors || []).find(d => d.x === goalX && d.y === goalY);
+        this.state.pendingInteract = endDoor ? { kind: 'door', obj: endDoor, x: endDoor.x, y: endDoor.y, label: endDoor.label } : null;
       }
     }
 
@@ -642,7 +681,7 @@
       this.state.pendingInteract = null;
       if (hit.kind === 'door') {
         const d = hit.obj;
-        AUDIO.playSfx('click');
+        AUDIO.playSfx('door');
         this.state.currentMap = d.toMap;
         this.state.player.x = d.toX;
         this.state.player.y = d.toY;
@@ -1689,6 +1728,7 @@
         this.state.walkPath = [];
         this.state.walkTarget = null;
         this.state.pendingInteract = null;
+        p.dir = my < 0 ? 'up' : my > 0 ? 'down' : mx < 0 ? 'left' : 'right';
         const nx = p.x + mx;
         const ny = p.y + my;
         if (this.isWalkable(map, nx, ny)) {
@@ -1707,15 +1747,25 @@
       if (this.state.walkPath.length > 0) {
         const nextTile = this.state.walkPath.shift();
         if (this.isWalkable(map, nextTile.x, nextTile.y)) {
+          const stepDx = nextTile.x - p.x;
+          const stepDy = nextTile.y - p.y;
+          if (stepDx !== 0 || stepDy !== 0) {
+            p.dir = stepDy < 0 ? 'up' : stepDy > 0 ? 'down' : stepDx < 0 ? 'left' : 'right';
+          }
           p.x = nextTile.x;
           p.y = nextTile.y;
           AUDIO.playSfx('step');
+          const stepDoor = (map.doors || []).find(d => d.x === nextTile.x && d.y === nextTile.y);
+          if (stepDoor && !this.state.pendingInteract) {
+            this.state.pendingInteract = { kind: 'door', obj: stepDoor };
+            this.state.walkPath = [];
+          }
         } else {
           this.state.walkPath = [];
         }
         if (this.state.walkPath.length === 0) {
           this.state.walkTarget = null;
-          if (this.state.pendingInteract) {
+          if (this.state.pendingInteract && this.state.pendingInteract.kind !== 'door') {
             const pend = this.state.pendingInteract;
             this.state.pendingInteract = null;
             this.executeInteraction(pend);

@@ -168,6 +168,30 @@
           this.tone(880, 0.08, 'sine', 0.16, 0);
           this.tone(1318.5, 0.14, 'triangle', 0.2, 0.06);
           break;
+        case 'charge':
+          this.tone(240, 0.16, 'triangle', 0.18, 0, 720);
+          this.tone(480, 0.2, 'sine', 0.14, 0.04, 1280);
+          break;
+        case 'lockon':
+          this.tone(1320, 0.055, 'square', 0.12, 0, 1320);
+          this.tone(1760, 0.09, 'square', 0.14, 0.065, 1980);
+          break;
+        case 'laser':
+          this.tone(1480, 0.26, 'sawtooth', 0.16, 0, 320);
+          this.tone(920, 0.24, 'sine', 0.16, 0.03, 180);
+          this.noise(0.18, 0.14, 0.02, 2400);
+          break;
+        case 'missile':
+          this.noise(0.18, 0.16, 0, 1400);
+          this.tone(360, 0.14, 'sawtooth', 0.14, 0, 140);
+          this.tone(130, 0.16, 'triangle', 0.24, 0.14, 48);
+          this.noise(0.14, 0.24, 0.14, 650);
+          break;
+        case 'explosion':
+          this.noise(0.32, 0.34, 0, 420);
+          this.tone(180, 0.28, 'sawtooth', 0.28, 0, 36);
+          this.tone(92, 0.32, 'triangle', 0.3, 0.03, 28);
+          break;
         case 'cutin':
           this.noise(0.14, 0.24, 0, 3200);
           this.tone(1100, 0.16, 'sawtooth', 0.16, 0, 2600);

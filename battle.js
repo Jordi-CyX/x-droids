@@ -8,7 +8,7 @@
 (function (global) {
   const { XPARTS_BY_ID: XPART_BY_ID, XMEMORIES: MEMORY_BY_ID, ARENAS, SET_SKILLS, XPARTS } = global.XD_DATA;
   const ELEMENT_ADV = { volt: 'viper', viper: 'phantom', phantom: 'bastion', bastion: 'volt' };
-  const { drawDroid, drawBodySilhouette, getAsset } = global.XD_RENDER;
+  const { drawDroid, drawBodySilhouette, getAsset, getPartAsset } = global.XD_RENDER;
   const AUDIO = global.XD_AUDIO;
 
   function computeActiveSet(partsMap) {
@@ -36,6 +36,7 @@
       this.vfx = [];
       this.floaties = [];
       this.cutin = null;
+      this.gbaSeq = null;
       this.result = null;
       this.hitStop = 0;
       this.onFinish = null;
@@ -85,6 +86,18 @@
         this.game.toggleMute();
       });
       this.el.canvas.addEventListener('pointerdown', (ev) => this.onCanvasTap(ev));
+      this.el.enemyCol.addEventListener('click', (ev) => {
+        const card = ev.target && ev.target.closest ? ev.target.closest('.b-card') : null;
+        if (!card) return;
+        const id = card.getAttribute('data-id');
+        const target = this.enemyTeam.find((e) => e.id === id && !e.ko);
+        if (target) {
+          this.selectedTargetId = target.id;
+          AUDIO.playSfx('click');
+          this.updateStatusCards();
+          if (this.pendingFighter) this.renderCommandBar();
+        }
+      });
       this.el.btnContinue.addEventListener('click', () => this.closeBattle());
     }
 
@@ -98,6 +111,8 @@
       this.vfx = [];
       this.floaties = [];
       this.cutin = null;
+      this.cutaway = null;
+      this.gbaSeq = null;
       this.hitStop = 0;
       this.pendingFighter = null;
       this.xpUsed = { melee: 0, ranged: 0, support: 0 };
@@ -123,7 +138,8 @@
 
       AUDIO.startMusic((opponent.arena === 'colosseum' || opponent.tier === 'Apex' || opponent.tier === 'Secret' || (opponent.floor && opponent.floor % 5 === 0)) ? 'boss' : 'battle');
       this.log(`X-CLASH STARTED — ${this.arena.name} (${this.arena.desc})`);
-      this.renderStatusCards();
+      this.buildStatusCards();
+      this.updateStatusCards();
       this.renderCommandBar();
       this.renderCanvas();
     }
@@ -241,11 +257,15 @@
 
     onCanvasTap(ev) {
       if (!this.active) return;
+      if (this.gbaSeq) {
+        this.gbaSeq.fastForward = true;
+        return;
+      }
       const rect = this.el.canvas.getBoundingClientRect();
       const sx = (ev.clientX - rect.left) * (this.el.canvas.width / rect.width);
       const sy = (ev.clientY - rect.top) * (this.el.canvas.height / rect.height);
       let best = null;
-      let bestDist = 78;
+      let bestDist = 92;
       this.enemyTeam.forEach((e) => {
         if (e.ko) return;
         const d = Math.hypot(e.x - sx, e.y - sy);
@@ -254,7 +274,8 @@
       if (best) {
         this.selectedTargetId = best.id;
         AUDIO.playSfx('click');
-        this.renderStatusCards();
+        this.updateStatusCards();
+        if (this.pendingFighter) this.renderCommandBar();
       }
     }
 
@@ -280,9 +301,8 @@
         if (this.cutin.life <= 0) this.cutin = null;
       }
 
-      if (this.cutaway) {
-        this.cutaway.timer += dt;
-        if (this.cutaway.timer >= this.cutaway.dur) this.cutaway = null;
+      if (this.gbaSeq) {
+        this.advanceGbaSequence(dt);
       }
 
       this.allFighters.forEach((f) => {
@@ -301,7 +321,7 @@
         return fl.life > 0;
       });
 
-      const someoneActing = this.allFighters.some((f) => !f.ko && f.phase === 'executing');
+      const someoneActing = !!this.gbaSeq || this.allFighters.some((f) => !f.ko && f.phase === 'executing');
       const atbMode = (this.game.state.settings && this.game.state.settings.atbMode) || 'wait';
       const waitingForPlayer = !!(this.pendingFighter && atbMode === 'wait');
 
@@ -329,7 +349,11 @@
             f.progress = Math.min(1, f.progress + dt * runSpeed);
             const targetX = f.team === 'player' ? centerLineX - 42 : centerLineX + 42;
             f.x = f.homeX + (targetX - f.homeX) * f.progress;
-            f.y = f.homeY;
+            f.y = f.homeY + Math.sin(this.time * 24) * 2.5;
+            if (Math.random() < 0.35) {
+              const dir = f.team === 'player' ? 1 : -1;
+              this.vfx.push({ kind: 'dust', x: f.x - dir * 18, y: f.y + 34, vx: -dir * (35 + Math.random() * 45), vy: -10 - Math.random() * 16, life: 0.28, maxLife: 0.28, r: 5 + Math.random() * 5 });
+            }
             if (f.progress >= 1) {
               this.beginAttackSequence(f);
               break;
@@ -351,7 +375,7 @@
       }
 
       this.renderCanvas();
-      this.renderStatusCards();
+      this.updateStatusCards();
     }
 
     handleReadyFighter(f) {
@@ -412,11 +436,23 @@
       return { kind: pick, targetId: target.id };
     }
 
+    classifyWeapon(def, slot, isUlt) {
+      if (def && def.actionType === 'support') return 'support';
+      if (isUlt) return 'laser';
+      const name = ((def && def.actionName) || '').toLowerCase();
+      if (/missile|rocket|barrage|salvo|mortar|bomb|shell/.test(name)) return 'missile';
+      if (/beam|rail|flare|laser|plasma|optic|pulse|ion|arc/.test(name) || slot === 'optic') return 'laser';
+      if (def && def.actionType === 'ranged') return 'ballistic';
+      return 'melee';
+    }
+
     beginAttackSequence(attacker) {
-      attacker.phase = 'executing';
       const action = attacker.pendingAction || { kind: 'tackle', targetId: null };
-      const enemyList = attacker.team === 'player' ? this.enemyTeam : this.playerTeam;
-      let target = enemyList.find((e) => !e.ko && e.id === action.targetId) || enemyList.find((e) => !e.ko);
+      attacker.phase = 'executing';
+
+      const enemies = attacker.team === 'player' ? this.enemyTeam : this.playerTeam;
+      const allies = attacker.team === 'player' ? this.playerTeam : this.enemyTeam;
+      let target = enemies.find((e) => !e.ko && e.id === action.targetId) || enemies.find((e) => !e.ko);
       if (!target) {
         attacker.phase = 'returning';
         return;
@@ -424,216 +460,322 @@
 
       const isUlt = action.kind === 'overdrive';
       const isTackle = action.kind === 'tackle';
-      const partObj = !isUlt && !isTackle ? attacker.parts[action.kind] : null;
+      const slot = isTackle || isUlt ? 'rArm' : action.kind;
+      const partObj = !isUlt && !isTackle ? attacker.parts[slot] : null;
       const def = partObj ? partObj.def : null;
+      const partId = !isTackle && attacker.partIds && attacker.partIds[slot] ? attacker.partIds[slot] : (attacker.partIds && attacker.partIds.rArm) || 'spark_rarm';
 
-      let animType = 'melee';
-      if (isUlt) animType = 'overdrive';
-      else if (action.kind === 'optic' && def && def.actionType !== 'support') animType = 'optic';
-      else if (def && def.actionType === 'support') animType = 'support';
-      else if (def && def.actionType === 'ranged') animType = 'ranged';
-      else animType = 'melee';
-
-      if (action.kind === 'optic' && partObj && partObj.charges !== null) {
-        partObj.charges = Math.max(0, partObj.charges - 1);
+      if (slot === 'optic' && partObj && partObj.charges !== null && partObj.charges > 0) {
+        partObj.charges -= 1;
       }
 
-      attacker.attackState = {
-        kind: action.kind,
-        type: animType,
-        phase: 'windup',
-        timer: 0,
-        dur: isUlt ? 0.36 : 0.24,
-        slot: isTackle || isUlt ? 'rArm' : action.kind,
-        target,
-        def,
-        isUlt,
-        isTackle,
-        applied: false
+      const weaponCat = this.classifyWeapon(def, slot, isUlt);
+      const isSupportSelf = weaponCat === 'support' && def && (def.effect === 'shield' || def.effect === 'heal');
+      let displayTarget = target;
+      if (isSupportSelf) {
+        if (def.effect === 'heal') {
+          displayTarget = allies.filter(a => !a.ko).sort((a, b) => this.getTotalHP(a) - this.getTotalHP(b))[0] || attacker;
+        } else {
+          displayTarget = attacker;
+        }
+      }
+
+      const outcome = this.computeAttackOutcome(attacker, displayTarget, { def, slot, isUlt, isTackle, weaponCat });
+
+      const moveName = isUlt
+        ? attacker.memory.ultName
+        : (def && def.actionName ? def.actionName : 'Scrap Tackle');
+      const paletteByCat = {
+        laser: '#38bdf8',
+        ballistic: '#f97316',
+        missile: '#fb923c',
+        melee: '#f43f5e',
+        support: '#10b981'
       };
+      const moveColor = isUlt
+        ? (attacker.memory.color || '#38bdf8')
+        : (paletteByCat[weaponCat] || (def && def.visual && def.visual.accent) || '#38bdf8');
 
-      const midX = (attacker.x + target.x) * 0.5;
-      const midY = (attacker.y + target.y) * 0.5;
-      this.camera.targetZoom = isUlt ? 1.18 : 1.09;
-      this.camera.targetTx = (this.el.canvas.width * 0.5 - midX) * 0.26;
-      this.camera.targetTy = (this.el.canvas.height * 0.5 - midY) * 0.22;
-
-      if (animType !== 'support' && target && target !== attacker) {
-        const moveName = isUlt
-          ? attacker.memory.ultName
-          : (def && def.actionName ? def.actionName : 'Scrap Tackle');
-        const moveColor = (def && def.visual && def.visual.accent) || attacker.memory.color || '#38bdf8';
-        AUDIO.playSfx('cutin');
-      this.cutaway = {
-          attacker,
-          target,
-          type: animType,
-          slot: isTackle || isUlt ? 'rArm' : action.kind,
-          actionName: moveName,
-          color: moveColor,
-          timer: 0,
-          dur: isUlt ? 0.85 : 0.72
-        };
-      }
+      const slotTitle = isUlt ? 'OVERDRIVE CORE' : isTackle ? 'CHASSIS' : (slot === 'optic' ? 'HEAD' : slot === 'lArm' ? 'LEFT ARM' : 'RIGHT ARM');
 
       if (isUlt) {
         attacker.overdrive = 0;
         AUDIO.playSfx('overdrive');
         this.cutin = { name: attacker.name, ultName: attacker.memory.ultName, color: attacker.memory.color, life: 1.05 };
         this.log(`⚡ ${attacker.name} UNLEASHES ${attacker.memory.ultName.toUpperCase()}!`);
+      } else {
+        AUDIO.playSfx('charge');
+        AUDIO.playSfx('cutin');
       }
+
+      attacker.attackState = {
+        kind: action.kind,
+        type: weaponCat === 'melee' ? 'melee' : weaponCat === 'support' ? 'support' : 'ranged',
+        phase: 'windup',
+        timer: 0,
+        dur: 0.45,
+        slot
+      };
+
+      const shards = [];
+      for (let i = 0; i < 24; i++) {
+        const ang = (Math.PI * 2 * i) / 24 + (Math.random() - 0.5) * 0.35;
+        const spd = 120 + Math.random() * 260;
+        shards.push({
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 45,
+          rot: Math.random() * Math.PI * 2,
+          vrot: (Math.random() - 0.5) * 14,
+          size: 7 + Math.random() * 11,
+          color: i % 3 === 0 ? '#fef08a' : i % 3 === 1 ? '#fb7185' : '#e2e8f0'
+        });
+      }
+
+      this.gbaSeq = {
+        attacker,
+        target: displayTarget,
+        slot,
+        slotTitle,
+        partId,
+        def,
+        isUlt,
+        isTackle,
+        weaponCat,
+        moveName,
+        color: moveColor,
+        outcome,
+        phase: 'deploy',
+        timer: 0,
+        dur: 0.45,
+        lockPlayed: false,
+        impactApplied: false,
+        breakPlayed: false,
+        fastForward: false,
+        shards
+      };
+      this.renderCommandBar();
     }
 
-    advanceAttackState(f, dt) {
-      const st = f.attackState;
-      st.timer += dt;
-      if (st.phase === 'windup') {
-        if (st.timer >= st.dur) {
-          st.phase = 'strike';
-          st.timer = 0;
-          st.dur = st.isUlt ? 0.44 : 0.32;
-          if (!st.applied) {
-            st.applied = true;
-            this.resolveStrikeImpact(f, st);
-          }
-        }
-      } else if (st.phase === 'strike') {
-        if (st.timer >= st.dur) {
-          st.phase = 'recoil';
-          st.timer = 0;
-          st.dur = 0.22;
-        }
-      } else if (st.phase === 'recoil') {
-        if (st.timer >= st.dur) {
-          f.attackState = null;
-          f.phase = 'returning';
-          this.camera.targetZoom = 1;
-          this.camera.targetTx = 0;
-          this.camera.targetTy = 0;
-          this.checkBattleEnd();
-        }
+    computeAttackOutcome(attacker, target, info) {
+      const { def, isUlt, weaponCat } = info;
+      const snapParts = {};
+      ['optic', 'lArm', 'rArm', 'legs'].forEach((k) => {
+        snapParts[k] = { hp: target.parts[k].hp, maxHp: target.parts[k].maxHp };
+      });
+
+      if (weaponCat === 'support' && def) {
+        const amt = (def.actionPower || 24) + attacker.level * 4;
+        return {
+          kind: 'support',
+          effect: def.effect || 'shield',
+          amt,
+          hitSlot: 'optic',
+          evaded: false,
+          isCrit: false,
+          dmg: 0,
+          partBroken: false,
+          elemMult: 1,
+          snapParts
+        };
       }
+
+      const power = isUlt ? attacker.memory.ultPower : def ? (def.actionPower || 18) : 14;
+      const partMatch = def && attacker.memory.favType === def.actionType ? 1.15 : 1.0;
+      const elemMult = ELEMENT_ADV[attacker.memoryId] === target.memoryId ? 1.25 : ELEMENT_ADV[target.memoryId] === attacker.memoryId ? 0.85 : 1.0;
+      const setDmg = attacker.setSkill && attacker.setSkill.bonus.dmgMult ? attacker.setSkill.bonus.dmgMult : 1.0;
+      const targetSetDef = target.setSkill && target.setSkill.bonus.dmgTakenMult ? target.setSkill.bonus.dmgTakenMult : 1.0;
+      const scanMult = target.scanned > 0 ? 1.30 : 1.0;
+
+      const evadeChance = isUlt || (def && def.effect === 'pierce') ? 0 : Math.max(0.03, Math.min(0.24, target.evade * 0.004));
+      const evaded = Math.random() < evadeChance;
+
+      const intactSlots = ['optic', 'lArm', 'rArm', 'legs'].filter((k) => target.parts[k].hp > 0);
+      const hitSlot = intactSlots.length > 0 ? intactSlots[Math.floor(Math.random() * intactSlots.length)] : 'optic';
+
+      if (evaded) {
+        return { kind: 'damage', hitSlot, evaded: true, isCrit: false, dmg: 0, shieldAbsorbed: 0, partBroken: false, elemMult, snapParts };
+      }
+
+      const critChance = (def && def.effect === 'crit' ? 0.30 : 0.14) + (isUlt ? 0.15 : 0);
+      const isCrit = Math.random() < critChance;
+      const rawAtk = def ? def.atk : 10;
+      const mitigation = Math.max(0.45, 1 - target.def * 0.0075);
+      let dmg = Math.max(8, Math.round((power + rawAtk * 0.6 + attacker.level * 2.2) * partMatch * elemMult * setDmg * targetSetDef * scanMult * mitigation * (isCrit ? 1.45 : 1.0)));
+
+      let shieldAbsorbed = 0;
+      if (target.shield > 0) {
+        shieldAbsorbed = Math.min(target.shield, dmg);
+        dmg -= shieldAbsorbed;
+      }
+
+      const prevHp = target.parts[hitSlot].hp;
+      const newHp = Math.max(0, prevHp - dmg);
+      const partBroken = prevHp > 0 && newHp <= 0;
+
+      return {
+        kind: 'damage',
+        hitSlot,
+        evaded: false,
+        isCrit,
+        dmg,
+        shieldAbsorbed,
+        prevHp,
+        newHp,
+        partBroken,
+        elemMult,
+        snapParts
+      };
     }
 
-    resolveStrikeImpact(attacker, st) {
-      const target = st.target;
-      const def = st.def;
+    applyGbaOutcome(seq) {
+      const { attacker, target, def, isUlt, weaponCat, moveName, outcome, color } = seq;
 
-      if (def && def.actionType === 'support') {
+      if (outcome.kind === 'support' && def) {
         AUDIO.playSfx('support');
         if (attacker.team === 'player') this.xpUsed.support += 12;
-        const allies = attacker.team === 'player' ? this.playerTeam.filter((a) => !a.ko) : this.enemyTeam.filter((a) => !a.ko);
-
-        if (def.effect === 'shield') {
-          const amt = def.actionPower + attacker.level * 4;
-          attacker.shield += amt;
-          this.spawnFloat(attacker.x, attacker.y - 54, `+${amt} SHIELD`, '#38bdf8');
-          this.spawnRing(attacker.x, attacker.y, '#38bdf8', 58);
-          this.log(`${attacker.name} activates ${def.actionName} (+${amt} Shield).`);
-        } else if (def.effect === 'heal') {
-          const amt = def.actionPower + attacker.level * 4;
-          const lowest = allies.sort((a, b) => this.getTotalHP(a) - this.getTotalHP(b))[0] || attacker;
+        if (outcome.effect === 'shield') {
+          target.shield += outcome.amt;
+          this.spawnFloat(target.x, target.y - 54, `+${outcome.amt} SHIELD`, '#38bdf8');
+          this.spawnRing(target.x, target.y, '#38bdf8', 58);
+          this.log(`${attacker.name} activates ${moveName} (+${outcome.amt} Shield).`);
+        } else if (outcome.effect === 'heal') {
           ['optic', 'lArm', 'rArm', 'legs'].forEach((k) => {
-            if (lowest.parts[k].hp > 0) lowest.parts[k].hp = Math.min(lowest.parts[k].maxHp, lowest.parts[k].hp + Math.round(amt * 0.6));
+            if (target.parts[k].hp > 0) target.parts[k].hp = Math.min(target.parts[k].maxHp, target.parts[k].hp + Math.round(outcome.amt * 0.6));
           });
-          this.spawnFloat(lowest.x, lowest.y - 54, `+${amt} REPAIR`, '#4ade80');
-          this.spawnRing(lowest.x, lowest.y, '#4ade80', 58);
-          this.log(`${attacker.name} repairs ${lowest.name} with ${def.actionName}!`);
-        } else if (def.effect === 'scan') {
+          this.spawnFloat(target.x, target.y - 54, `+${outcome.amt} REPAIR`, '#4ade80');
+          this.spawnRing(target.x, target.y, '#4ade80', 58);
+          this.log(`${attacker.name} repairs ${target.name} with ${moveName}!`);
+        } else if (outcome.effect === 'scan') {
           target.scanned = 2;
-          this.spawnBeam(attacker.x, attacker.y - 34, target.x, target.y - 10, '#22d3ee', 5, 0.36);
           this.spawnFloat(target.x, target.y - 56, 'SCANNED -30% DEF', '#fbbf24');
-          this.log(`${attacker.name} scans ${target.name} with ${def.actionName}!`);
-        } else if (def.effect === 'hack') {
+          this.log(`${attacker.name} scans ${target.name} with ${moveName}!`);
+        } else if (outcome.effect === 'hack' || outcome.effect === 'emp') {
           target.atb = Math.max(0, target.atb - 45);
-          this.spawnBeam(attacker.x, attacker.y - 20, target.x, target.y - 10, '#c084fc', 6, 0.36);
-          this.spawnFloat(target.x, target.y - 56, 'HACKED -45% ATB', '#c084fc');
+          this.spawnFloat(target.x, target.y - 56, 'JAMMED -45% ATB', '#c084fc');
           this.log(`${attacker.name} jams ${target.name}'s ATB!`);
         }
         attacker.overdrive = Math.min(100, attacker.overdrive + 16);
         return;
       }
 
-      const atkType = st.isUlt ? 'ranged' : def ? def.actionType : 'melee';
-      const label = st.isUlt ? attacker.memory.ultName : def ? def.actionName : 'Scrap Tackle';
-      const power = st.isUlt ? attacker.memory.ultPower : def ? def.actionPower : 14;
+      if (weaponCat === 'laser') AUDIO.playSfx('laser');
+      else if (weaponCat === 'missile') AUDIO.playSfx('missile');
+      else if (weaponCat === 'ballistic') AUDIO.playSfx('ranged');
+      else AUDIO.playSfx('melee');
 
-      if (st.type === 'melee') AUDIO.playSfx('melee');
-      else if (st.type === 'ranged' || st.type === 'optic') AUDIO.playSfx('ranged');
-      if (attacker.team === 'player') this.xpUsed[atkType === 'melee' ? 'melee' : 'ranged'] += st.isUlt ? 18 : 10;
-
-      const color = st.isUlt ? attacker.memory.color : (def && def.visual.accent) || '#f59e0b';
-      const faceDir = attacker.team === 'player' ? 1 : -1;
-      if (st.type === 'optic' || st.isUlt) {
-        this.spawnBeam(attacker.x + faceDir * 14, attacker.y - 34, target.x, target.y - 6, color, st.isUlt ? 16 : 9, st.isUlt ? 0.48 : 0.34);
-      } else if (st.type === 'ranged') {
-        this.spawnBolt(attacker.x + faceDir * 36, attacker.y - 10, target.x, target.y - 6, color);
-        this.spawnBeam(attacker.x + faceDir * 36, attacker.y - 10, target.x, target.y - 6, color, 4, 0.20);
-      } else {
-        this.spawnSlash(target.x, target.y - 6, color, faceDir);
-      }
-
-      const partMatch = def && attacker.memory.favType === def.actionType ? 1.15 : 1.0;
-      const elemMult = ELEMENT_ADV[attacker.memoryId] === target.memoryId ? 1.25 : ELEMENT_ADV[target.memoryId] === attacker.memoryId ? 0.85 : 1.0;
-      const setDmg = attacker.setSkill && attacker.setSkill.bonus.dmgMult ? attacker.setSkill.bonus.dmgMult : 1.0;
-      const targetSetDef = target.setSkill && target.setSkill.bonus.dmgTakenMult ? target.setSkill.bonus.dmgTakenMult : 1.0;
-      const scanMult = target.scanned > 0 ? 1.30 : 1.0;
+      const atkType = isUlt ? 'ranged' : def ? def.actionType : 'melee';
+      if (attacker.team === 'player') this.xpUsed[atkType === 'melee' ? 'melee' : 'ranged'] += isUlt ? 18 : 10;
       if (target.scanned > 0) target.scanned -= 1;
 
-      const evadeChance = st.isUlt || (def && def.effect === 'pierce') ? 0 : Math.max(0.03, Math.min(0.28, target.evade * 0.0045));
-      if (Math.random() < evadeChance) {
-        this.spawnFloat(target.x, target.y - 54, 'EVADE!', '#e2e8f0');
-        this.log(`${target.name} evaded ${attacker.name}'s ${label}!`);
+      if (outcome.evaded) {
+        this.spawnFloat(target.x, target.y - 54, 'EVADED!', '#e2e8f0');
+        this.log(`${target.name} evaded ${attacker.name}'s ${moveName}!`);
         return;
       }
 
-      const rawAtk = def ? def.atk : 10;
-      const mitigation = Math.max(0.45, 1 - target.def * 0.0075);
-      let dmg = Math.max(7, Math.round((power + rawAtk * 0.6 + attacker.level * 2.2) * partMatch * elemMult * setDmg * targetSetDef * scanMult * mitigation));
-
-      if (target.shield > 0) {
-        const absorbed = Math.min(target.shield, dmg);
-        target.shield -= absorbed;
-        dmg -= absorbed;
-        if (absorbed > 0) this.spawnFloat(target.x, target.y - 74, `SHIELD -${absorbed}`, '#38bdf8');
+      if (outcome.shieldAbsorbed > 0) {
+        target.shield = Math.max(0, target.shield - outcome.shieldAbsorbed);
+        this.spawnFloat(target.x, target.y - 74, `SHIELD -${outcome.shieldAbsorbed}`, '#38bdf8');
       }
 
-      const intactSlots = ['optic', 'lArm', 'rArm', 'legs'].filter((k) => target.parts[k].hp > 0);
-      if (intactSlots.length > 0 && dmg > 0) {
-        const hitSlot = intactSlots[Math.floor(Math.random() * intactSlots.length)];
-        target.parts[hitSlot].hp = Math.max(0, target.parts[hitSlot].hp - dmg);
+      const hitSlot = outcome.hitSlot;
+      if (outcome.dmg > 0) {
+        target.parts[hitSlot].hp = outcome.newHp;
         target.hitFlash = 1.0;
         target.flinch = 1.0;
-        this.camera.shake = st.isUlt ? 16 : 9;
-        this.hitStop = st.isUlt ? 0.08 : 0.045;
-        this.spawnSparks(target.x, target.y - 8, color, st.isUlt ? 24 : 14);
-        this.spawnRing(target.x, target.y - 8, color, st.isUlt ? 76 : 44);
+        this.camera.shake = isUlt || outcome.isCrit ? 18 : 11;
+        this.hitStop = isUlt || outcome.isCrit ? 0.08 : 0.06;
+        if (outcome.isCrit) AUDIO.playSfx('crit');
+        this.spawnSparks(target.x, target.y - 8, color, isUlt ? 24 : 14);
+        this.spawnRing(target.x, target.y - 8, color, isUlt ? 76 : 44);
 
-        const slotLabel = hitSlot === 'optic' ? 'OPTIC' : hitSlot === 'lArm' ? 'L-ARM' : hitSlot === 'rArm' ? 'R-ARM' : 'LEGS';
-        const elemTag = elemMult > 1 ? ' SUPER!' : '';
-        this.spawnFloat(target.x, target.y - 52, `-${dmg} ${slotLabel}${elemTag}`, elemMult > 1 ? '#fbbf24' : '#ffffff');
+        const slotLabel = hitSlot === 'optic' ? 'HEAD' : hitSlot === 'lArm' ? 'L-ARM' : hitSlot === 'rArm' ? 'R-ARM' : 'LEGS';
+        const elemTag = outcome.elemMult > 1 ? ' SUPER!' : '';
+        this.spawnFloat(target.x, target.y - 52, `-${outcome.dmg} ${slotLabel}${elemTag}`, outcome.isCrit || outcome.elemMult > 1 ? '#fbbf24' : '#ffffff');
 
-        if (target.parts[hitSlot].hp <= 0) {
-          AUDIO.playSfx('break');
-          this.spawnFloat(target.x, target.y - 76, `${slotLabel} BROKEN!`, '#fb7185');
-          this.log(`${attacker.name}'s ${label} smashed ${target.name}'s ${slotLabel}!`);
+        if (outcome.partBroken) {
+          this.spawnFloat(target.x, target.y - 76, `${slotLabel} DESTROYED!`, '#fb7185');
+          this.log(`💥 ${attacker.name}'s ${moveName} DESTROYED ${target.name}'s ${slotLabel}!`);
         } else {
-          this.log(`${attacker.name} hits ${target.name}'s ${slotLabel} with ${label} for ${dmg} DMG!`);
-        }
-
-        if (this.getTotalHP(target) <= 0) {
-          target.ko = true;
-          target.atb = 0;
-          target.phase = 'idle';
-          this.spawnRing(target.x, target.y, '#ef4444', 86);
-          this.spawnFloat(target.x, target.y - 96, 'SYSTEM KO!', '#ef4444');
-          this.log(`${target.name} is offline!`);
+          this.log(`${attacker.name} used ${moveName} → ${target.name} ${slotLabel} (-${outcome.dmg}).`);
         }
       }
 
-      const odGain = attacker.setSkill && attacker.setSkill.bonus.odGainMult ? attacker.setSkill.bonus.odGainMult : 1;
-      if (!st.isUlt) attacker.overdrive = Math.min(100, attacker.overdrive + Math.round(22 * odGain));
-      if (!target.ko) target.overdrive = Math.min(100, target.overdrive + 16);
+      attacker.overdrive = Math.min(100, attacker.overdrive + (isUlt ? 0 : 22));
+      target.overdrive = Math.min(100, target.overdrive + 15);
+
+      if (this.getTotalHP(target) <= 0 || target.parts.optic.hp <= 0) {
+        target.ko = true;
+        target.atb = 0;
+        target.phase = 'idle';
+        AUDIO.playSfx('explosion');
+        this.spawnSparks(target.x, target.y, '#fb7185', 28);
+        this.spawnFloat(target.x, target.y - 96, 'UNIT KO!', '#fb7185');
+        this.log(`💥 ${target.name} was knocked out!`);
+        if (this.selectedTargetId === target.id) {
+          const next = this.enemyTeam.find((e) => !e.ko);
+          this.selectedTargetId = next ? next.id : null;
+        }
+      }
+    }
+
+    advanceGbaSequence(dt) {
+      const seq = this.gbaSeq;
+      if (!seq) return;
+      const effDt = dt * (seq.fastForward ? 2.4 : 1.0);
+      seq.timer += effDt;
+
+      if (seq.phase === 'deploy') {
+        if (seq.timer >= seq.dur) {
+          seq.phase = 'aim';
+          seq.timer = 0;
+          seq.dur = 0.45;
+          if (!seq.lockPlayed) {
+            seq.lockPlayed = true;
+            AUDIO.playSfx('lockon');
+          }
+        }
+      } else if (seq.phase === 'aim') {
+        if (seq.timer >= seq.dur) {
+          seq.phase = 'fire';
+          seq.timer = 0;
+          seq.dur = 0.55;
+        }
+      } else if (seq.phase === 'fire') {
+        if (!seq.impactApplied && seq.timer >= 0.14) {
+          seq.impactApplied = true;
+          this.applyGbaOutcome(seq);
+        }
+        if (seq.timer >= seq.dur) {
+          seq.phase = 'damage';
+          seq.timer = 0;
+          seq.dur = seq.outcome.partBroken ? 0.78 : (seq.outcome.kind === 'support' || seq.outcome.evaded ? 0.36 : 0.46);
+          if (seq.outcome.partBroken && !seq.breakPlayed) {
+            seq.breakPlayed = true;
+            this.camera.shake = 22;
+            AUDIO.playSfx('explosion');
+            AUDIO.playSfx('break');
+          }
+        }
+      } else if (seq.phase === 'damage') {
+        if (seq.timer >= seq.dur) {
+          const f = seq.attacker;
+          f.attackState = null;
+          f.phase = 'returning';
+          this.gbaSeq = null;
+          this.camera.targetZoom = 1;
+          this.camera.targetTx = 0;
+          this.camera.targetTy = 0;
+          this.renderCommandBar();
+          this.checkBattleEnd();
+        }
+      }
+    }
+
+    advanceAttackState(f, dt) {
+      if (this.gbaSeq && this.gbaSeq.attacker === f) return;
+      f.attackState = null;
+      f.phase = 'returning';
     }
 
     checkBattleEnd() {
@@ -718,100 +860,146 @@
       if (this.onFinish) this.onFinish(this.result || { victory: false, firstWin: false });
     }
 
-    renderStatusCards() {
-      const renderCol = (team, container, isEnemy) => {
+    buildStatusCards() {
+      const renderCol = (team, container) => {
         container.innerHTML = team.map((f) => {
-          const hp = this.getTotalHP(f);
-          const max = this.getMaxHP(f);
-          const pct = Math.max(0, Math.min(100, Math.round((hp / max) * 100)));
-          const sel = isEnemy && f.id === this.selectedTargetId ? ' selected' : '';
-          const active = this.pendingFighter && this.pendingFighter.id === f.id ? ' ready-active' : '';
           const opticId = f.partIds && f.partIds.optic ? f.partIds.optic : 'spark_optic';
-          const pPct = (k) => {
-            const pt = f.parts[k];
-            return pt && pt.maxHp > 0 ? Math.max(0, Math.round((pt.hp / pt.maxHp) * 100)) : 0;
-          };
-          const pBadge = (lbl, k) => {
-            const v = pPct(k);
-            const cls = v <= 0 ? 'broken' : v < 40 ? 'low' : 'ok';
-            return `<span class="part-chip ${cls}">${lbl} <b>${v}%</b></span>`;
-          };
           return `
-            <div class="b-card${f.ko ? ' ko' : ''}${sel}${active}" data-id="${f.id}">
+            <div class="b-card" data-id="${f.id}">
               <img class="b-bust" src="assets/parts/${opticId}.webp" alt="" loading="eager">
               <div class="b-card-main">
                 <div class="b-card-top">
                   <span class="b-name">${f.name}</span>
-                  <span class="b-hp">${hp}/${max}</span>
+                  <span class="b-hp" data-hp>0/0</span>
                 </div>
                 <div class="b-bars">
-                  <div class="b-bar hp"><span style="width:${pct}%"></span></div>
-                  <div class="b-bar atb"><span style="width:${Math.min(100, Math.round(f.atb))}%"></span></div>
-                  <div class="b-bar od"><span style="width:${Math.min(100, Math.round(f.overdrive))}%"></span></div>
+                  <div class="b-bar hp"><span data-bar-hp style="width:100%"></span></div>
+                  <div class="b-bar atb"><span data-bar-atb style="width:0%"></span></div>
+                  <div class="b-bar od"><span data-bar-od style="width:0%"></span></div>
                 </div>
                 <div class="b-integrity">
-                  ${pBadge('HD', 'optic')}${pBadge('LA', 'lArm')}${pBadge('RA', 'rArm')}${pBadge('LG', 'legs')}
+                  <span class="part-chip ok" data-part="optic">HD <b>100%</b></span>
+                  <span class="part-chip ok" data-part="lArm">LA <b>100%</b></span>
+                  <span class="part-chip ok" data-part="rArm">RA <b>100%</b></span>
+                  <span class="part-chip ok" data-part="legs">LG <b>100%</b></span>
                 </div>
               </div>
             </div>
           `;
         }).join('');
-        if (isEnemy) {
-          container.querySelectorAll('.b-card').forEach((card) => {
-            card.addEventListener('click', () => {
-              const id = card.getAttribute('data-id');
-              const target = this.enemyTeam.find((e) => e.id === id && !e.ko);
-              if (target) {
-                this.selectedTargetId = target.id;
-                AUDIO.playSfx('click');
-                this.renderStatusCards();
-              }
-            });
-          });
-        }
       };
-      renderCol(this.playerTeam, this.el.allyCol, false);
-      renderCol(this.enemyTeam, this.el.enemyCol, true);
+      renderCol(this.playerTeam, this.el.allyCol);
+      renderCol(this.enemyTeam, this.el.enemyCol);
+    }
+
+    updateStatusCards() {
+      const updateCol = (team, container, isEnemy) => {
+        team.forEach((f) => {
+          const card = container.querySelector(`.b-card[data-id="${f.id}"]`);
+          if (!card) return;
+          const hp = this.getTotalHP(f);
+          const max = Math.max(1, this.getMaxHP(f));
+          const pct = Math.max(0, Math.min(100, Math.round((hp / max) * 100)));
+          card.classList.toggle('ko', !!f.ko);
+          card.classList.toggle('selected', !!(isEnemy && f.id === this.selectedTargetId));
+          card.classList.toggle('ready-active', !!(this.pendingFighter && this.pendingFighter.id === f.id));
+
+          const hpEl = card.querySelector('[data-hp]');
+          if (hpEl) hpEl.textContent = `${hp}/${max}`;
+          const barHp = card.querySelector('[data-bar-hp]');
+          if (barHp) barHp.style.width = pct + '%';
+          const barAtb = card.querySelector('[data-bar-atb]');
+          if (barAtb) barAtb.style.width = Math.min(100, Math.round(f.atb)) + '%';
+          const barOd = card.querySelector('[data-bar-od]');
+          if (barOd) barOd.style.width = Math.min(100, Math.round(f.overdrive)) + '%';
+
+          const labels = { optic: 'HD', lArm: 'LA', rArm: 'RA', legs: 'LG' };
+          ['optic', 'lArm', 'rArm', 'legs'].forEach((k) => {
+            const chip = card.querySelector(`[data-part="${k}"]`);
+            if (!chip) return;
+            const pt = f.parts[k];
+            const v = pt && pt.maxHp > 0 ? Math.max(0, Math.round((pt.hp / pt.maxHp) * 100)) : 0;
+            chip.className = 'part-chip ' + (v <= 0 ? 'broken' : v < 40 ? 'low' : 'ok');
+            const b = chip.querySelector('b');
+            if (b) b.textContent = v + '%';
+            else chip.innerHTML = `${labels[k]} <b>${v}%</b>`;
+          });
+        });
+      };
+      updateCol(this.playerTeam, this.el.allyCol, false);
+      updateCol(this.enemyTeam, this.el.enemyCol, true);
+    }
+
+    renderStatusCards() {
+      this.updateStatusCards();
     }
 
     renderCommandBar() {
       const f = this.pendingFighter;
       if (!f) {
-        this.el.cmdHeader.innerHTML = '<span class="cmd-charging">Charging ATB gauges...</span>';
+        this.el.cmdHeader.innerHTML = this.gbaSeq
+          ? `<span class="cmd-charging">⚡ ${this.gbaSeq.attacker.name}: ${this.gbaSeq.moveName} (Tap arena for 2x)</span>`
+          : '<span class="cmd-charging">Charging ATB gauges...</span>';
         this.el.cmdButtons.innerHTML = '';
         return;
       }
 
       const tgt = this.enemyTeam.find((e) => !e.ko && e.id === this.selectedTargetId) || this.enemyTeam.find((e) => !e.ko);
-      this.el.cmdHeader.innerHTML = `<span><b>${f.name}</b> READY</span><span class="cmd-target">TARGET: ${tgt ? tgt.name : 'ENEMY'}</span>`;
+      this.el.cmdHeader.innerHTML = `<span><b>${f.name}</b> READY</span><span class="cmd-target">🎯 ${tgt ? tgt.name : 'ENEMY'}</span>`;
 
+      const slotNames = { rArm: 'R-ARM', lArm: 'L-ARM', optic: 'HEAD' };
       const btns = [];
+      let anyUsable = false;
+
       ['rArm', 'lArm', 'optic'].forEach((slot) => {
         const p = f.parts[slot];
         if (!p || !p.def) return;
         const broken = p.hp <= 0;
         const noCharge = slot === 'optic' && p.charges !== null && p.charges <= 0;
+        const disabled = broken || noCharge;
+        if (!disabled) anyUsable = true;
         const chargeTag = slot === 'optic' && p.charges !== null ? ` · ${p.charges}x` : '';
         const typeCls = (p.def.actionType || 'melee').toLowerCase();
         const pid = f.partIds[slot];
+        const statusSub = broken
+          ? '<small class="cmd-broken-badge">PART BROKEN</small>'
+          : noCharge
+            ? '<small class="cmd-broken-badge">OUT OF AMMO</small>'
+            : `<small>${p.def.actionType.toUpperCase()} · PWR ${p.def.actionPower || p.def.power || 0}${chargeTag}</small>`;
         btns.push(`
-          <button class="cmd-btn type-${typeCls}" data-act="${slot}" ${broken || noCharge ? 'disabled' : ''} type="button">
+          <button class="cmd-btn type-${typeCls}" data-act="${slot}" ${disabled ? 'disabled' : ''} type="button">
             <img class="cmd-thumb" src="assets/parts/${pid}.webp" alt="">
             <div class="cmd-info">
+              <span class="cmd-slot-tag">${slotNames[slot]}</span>
               <strong>${p.def.actionName}</strong>
-              <small>${p.def.actionType.toUpperCase()} · PWR ${p.def.actionPower || p.def.power || 0}${chargeTag}</small>
+              ${statusSub}
             </div>
           </button>
         `);
       });
 
       if (f.overdrive >= 100) {
+        anyUsable = true;
         btns.push(`
           <button class="cmd-btn overdrive-btn" data-act="overdrive" type="button">
             <div class="cmd-od-icon">⚡</div>
             <div class="cmd-info">
+              <span class="cmd-slot-tag">SPECIAL</span>
               <strong>${f.memory.ultName}</strong>
               <small>OVERDRIVE 100%</small>
+            </div>
+          </button>
+        `);
+      }
+
+      if (!anyUsable) {
+        btns.push(`
+          <button class="cmd-btn type-melee" data-act="tackle" type="button">
+            <div class="cmd-od-icon">💥</div>
+            <div class="cmd-info">
+              <span class="cmd-slot-tag">CHASSIS</span>
+              <strong>Scrap Tackle</strong>
+              <small>EMERGENCY MELEE · PWR 14</small>
             </div>
           </button>
         `);
@@ -820,6 +1008,7 @@
       this.el.cmdButtons.innerHTML = btns.join('');
       this.el.cmdButtons.querySelectorAll('.cmd-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
+          if (btn.disabled) return;
           const act = btn.getAttribute('data-act');
           const fighter = this.pendingFighter;
           if (!fighter) return;
@@ -953,6 +1142,7 @@
           attackAnim,
           flinch: f.flinch,
           broken,
+          brokenParts: broken,
           shield: f.shield,
           hitFlash: f.hitFlash,
           overdriveReady: f.overdrive >= 100
@@ -1028,6 +1218,13 @@
           ctx.beginPath();
           ctx.arc(v.x, v.y, 12 + v.radius * p, 0, Math.PI * 2);
           ctx.stroke();
+        } else if (v.kind === 'dust') {
+          const alpha = Math.max(0, v.life / v.maxLife) * 0.55;
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = '#e2e8f0';
+          ctx.beginPath();
+          ctx.arc(v.x, v.y, v.r * (1.3 - alpha * 0.5), 0, Math.PI * 2);
+          ctx.fill();
         } else if (v.kind === 'spark') {
           ctx.fillStyle = '#fef3c7';
           ctx.beginPath();
@@ -1055,9 +1252,9 @@
       // 6. Side Body-Silhouette Status Panels
       // Side status shown cleanly in Anime Battle HUD cards
 
-      // 6b. Snappy 2.5D Attack Cutaway Overlay (~0.72s, scales with 2x speed)
-      if (this.cutaway) {
-        this.drawAttackCutaway(ctx, W, H);
+      // 6b. Full-Screen 4-Phase GBA-RPG Anime Attack Sequence
+      if (this.gbaSeq) {
+        this.drawGbaSequence(ctx, W, H);
       }
 
       // 7. Overdrive Cut-In Banner
@@ -1077,242 +1274,610 @@
     }
 
 
-    drawAttackCutaway(ctx, W, H) {
-      const ca = this.cutaway;
-      if (!ca) return;
-      const p = Math.max(0, Math.min(1, ca.timer / Math.max(0.01, ca.dur)));
-      const fade = p < 0.06 ? p / 0.06 : (p > 0.90 ? (1 - p) / 0.10 : 1);
-      const dir = ca.attacker.team === 'player' ? 1 : -1;
-      const accent = ca.color || (ca.attacker.memory && ca.attacker.memory.color) || '#38bdf8';
-      const isMelee = ca.type === 'melee';
-      const isSupport = ca.type === 'support';
-      const isOverdrive = ca.type === 'overdrive';
-      const impactX = W * (dir === 1 ? 0.60 : 0.40);
-      const impactY = H * 0.48;
-
+    drawSpeedlines(ctx, W, H, color, dir, time, count = 28) {
       ctx.save();
-      ctx.globalAlpha = Math.max(0, Math.min(1, fade));
-
-      // 1. Full-Bleed Dramatic Anime Action Backdrop (ZERO wireframe grid, ZERO floating dark box!)
-      const bg = ctx.createRadialGradient(impactX, impactY, 24, impactX, impactY, Math.max(W, H) * 0.85);
-      if (isOverdrive) {
-        bg.addColorStop(0, '#fef08a');
-        bg.addColorStop(0.28, '#ec4899');
-        bg.addColorStop(0.68, '#3b0764');
-        bg.addColorStop(1, '#09061a');
-      } else if (isSupport) {
-        bg.addColorStop(0, '#ecfeff');
-        bg.addColorStop(0.32, '#14b8a6');
-        bg.addColorStop(0.72, '#0f3d56');
-        bg.addColorStop(1, '#071b2c');
-      } else if (isMelee) {
-        bg.addColorStop(0, '#e0f2fe');
-        bg.addColorStop(0.28, '#0284c7');
-        bg.addColorStop(0.68, '#0c234d');
-        bg.addColorStop(1, '#050b1f');
-      } else {
-        bg.addColorStop(0, '#fef9c3');
-        bg.addColorStop(0.28, '#f97316');
-        bg.addColorStop(0.68, '#7f1d1d');
-        bg.addColorStop(1, '#120714');
-      }
-      ctx.fillStyle = bg;
-      ctx.fillRect(0, 0, W, H);
-
-      // 2. Explosive Radiating Manga Speedlines (64 crisp tapered rays!)
-      ctx.save();
-      ctx.translate(impactX, impactY);
-      const maxR = Math.hypot(W, H);
-      for (let i = 0; i < 64; i++) {
-        const ang = (i / 64) * Math.PI * 2 + p * 0.22;
-        const inner = (i % 3 === 0 ? 55 : 110) + ((i * 29) % 70);
-        const spread = (i % 4 === 0 ? 0.032 : 0.015);
-        ctx.fillStyle = i % 5 === 0
-          ? 'rgba(255, 255, 255, 0.72)'
-          : i % 3 === 0
-            ? 'rgba(250, 204, 21, 0.42)'
-            : 'rgba(15, 23, 42, 0.42)';
+      for (let i = 0; i < count; i++) {
+        const y = ((i * 37.3 + time * 520 * (i % 2 ? 1.3 : 0.9)) % (H + 80)) - 40;
+        const len = W * (0.28 + ((i * 19) % 10) * 0.06);
+        const x = ((i * 131 + time * 1100 * dir) % (W + len) + (W + len)) % (W + len) - len;
+        ctx.strokeStyle = i % 3 === 0 ? 'rgba(255,255,255,0.42)' : color;
+        ctx.globalAlpha = i % 3 === 0 ? 0.45 : 0.28;
+        ctx.lineWidth = i % 4 === 0 ? 3.5 : 1.6;
         ctx.beginPath();
-        ctx.moveTo(Math.cos(ang) * inner, Math.sin(ang) * inner);
-        ctx.lineTo(Math.cos(ang - spread) * maxR, Math.sin(ang - spread) * maxR);
-        ctx.lineTo(Math.cos(ang + spread) * maxR, Math.sin(ang + spread) * maxR);
-        ctx.closePath();
-        ctx.fill();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + len * dir, y - len * 0.08 * dir);
+        ctx.stroke();
       }
       ctx.restore();
+    }
 
-      // 3. Dramatic Close-Up of Attacker & Target Clashing!
-      const lunge = p < 0.35 ? (p / 0.35) : 1;
-      const shakeAmt = (p > 0.30 && p < 0.75) ? (1 - (p - 0.30) / 0.45) * 14 : 0;
-      const shx = (Math.random() - 0.5) * shakeAmt;
-      const shy = (Math.random() - 0.5) * shakeAmt;
+    drawGbaBanner(ctx, W, H, mainText, subText, accent, yPos) {
+      ctx.save();
+      ctx.translate(W * 0.5, yPos);
+      ctx.rotate(-0.025);
+      const fontSize = Math.max(17, Math.min(28, Math.round(W * 0.056)));
+      ctx.font = `italic 900 ${fontSize}px system-ui, -apple-system, sans-serif`;
+      const tw = ctx.measureText(mainText).width;
+      const boxW = Math.min(W - 20, Math.max(220, tw + 44));
+      const boxH = fontSize + 24;
 
-      const attX = W * (dir === 1 ? (0.20 + 0.16 * lunge) : (0.80 - 0.16 * lunge)) + shx * 0.4;
-      const attY = H * 0.53 + shy * 0.4;
-      const tgtX = W * (dir === 1 ? (0.76 + (p > 0.34 ? 0.05 : 0)) : (0.24 - (p > 0.34 ? 0.05 : 0))) + shx;
-      const tgtY = H * 0.51 + shy;
+      ctx.fillStyle = 'rgba(7, 15, 33, 0.92)';
+      ctx.beginPath();
+      ctx.moveTo(-boxW / 2 - 12, -boxH / 2);
+      ctx.lineTo(boxW / 2 + 16, -boxH / 2);
+      ctx.lineTo(boxW / 2 + 4, boxH / 2);
+      ctx.lineTo(-boxW / 2 - 24, boxH / 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 3;
+      ctx.stroke();
 
-      const droidScale = Math.max(1.15, Math.min(1.95, Math.min(W / 320, H / 260)));
-
-      // Target Droid (recoiling in anime impact flash!)
-      if (ca.target && !isSupport) {
-        const hitFlinch = p > 0.32 ? Math.min(1, (p - 0.32) * 3.5) : 0;
-        drawDroid(ctx, tgtX, tgtY, droidScale * 0.96, ca.target.partIds, {
-          memoryId: ca.target.memoryId,
-          facing: -dir,
-          time: this.time,
-          flinch: hitFlinch,
-          hitFlash: p > 0.32 && p < 0.56 ? 1 : 0,
-          broken: {
-            optic: ca.target.parts.optic.hp <= 0,
-            lArm: ca.target.parts.lArm.hp <= 0,
-            rArm: ca.target.parts.rArm.hp <= 0,
-            legs: ca.target.parts.legs.hp <= 0
-          }
-        });
+      if (subText) {
+        ctx.font = '900 10px system-ui';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(-95, -boxH / 2 - 13, 190, 15);
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(-95, -boxH / 2 - 13, 190, 15);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(subText, 0, -boxH / 2 - 2);
       }
 
-      // Attacking Droid (heroic close-up lunge!)
-      drawDroid(ctx, attX, attY, droidScale * 1.06, ca.attacker.partIds, {
-        memoryId: ca.attacker.memoryId,
-        facing: dir,
-        time: this.time,
-        attackAnim: {
-          type: ca.type,
-          phase: p < 0.25 ? 'windup' : p < 0.72 ? 'strike' : 'recoil',
-          t: p,
-          slot: ca.slot || 'rArm'
-        },
-        overdriveReady: isOverdrive
-      });
+      ctx.font = `italic 900 ${fontSize}px system-ui, -apple-system, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 6;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = '#090d1a';
+      ctx.strokeText(mainText, 0, 2);
+      const tg = ctx.createLinearGradient(0, -fontSize * 0.5, 0, fontSize * 0.5);
+      tg.addColorStop(0, '#ffffff');
+      tg.addColorStop(0.55, '#fef08a');
+      tg.addColorStop(1, accent);
+      ctx.fillStyle = tg;
+      ctx.fillText(mainText, 0, 2);
+      ctx.restore();
+    }
 
-      // 4. Blazing Cel-Shaded Anime Energy Slash Arcs / Laser Beam / Impact Starburst!
-      if (p > 0.22) {
-        const ep = Math.min(1, (p - 0.22) / 0.55);
+    drawPartArmorStrip(ctx, W, H, seq, drainProgress) {
+      const target = seq.target;
+      const out = seq.outcome;
+      const slots = [
+        { k: 'optic', lbl: 'HEAD' },
+        { k: 'lArm', lbl: 'L-ARM' },
+        { k: 'rArm', lbl: 'R-ARM' },
+        { k: 'legs', lbl: 'LEGS' }
+      ];
+      const pad = 10;
+      const stripW = Math.min(W - pad * 2, 460);
+      const x0 = (W - stripW) / 2;
+      const y0 = H - 56;
+      const cellW = (stripW - 18) / 4;
+
+      ctx.save();
+      ctx.fillStyle = 'rgba(7, 16, 36, 0.92)';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(x0 - 6, y0 - 8, stripW + 12, 52, 10);
+      ctx.fill();
+      ctx.stroke();
+
+      slots.forEach((s, i) => {
+        const cx = x0 + i * (cellW + 6);
+        const snap = out.snapParts[s.k] || { hp: target.parts[s.k].hp, maxHp: target.parts[s.k].maxHp };
+        const isHit = out.kind === 'damage' && !out.evaded && out.hitSlot === s.k;
+        const curHp = isHit
+          ? Math.round(snap.hp + (target.parts[s.k].hp - snap.hp) * drainProgress)
+          : target.parts[s.k].hp;
+        const maxHp = Math.max(1, snap.maxHp);
+        const pct = Math.max(0, Math.min(1, curHp / maxHp));
+        const broken = curHp <= 0;
+
+        ctx.fillStyle = isHit ? 'rgba(244, 63, 94, 0.25)' : 'rgba(15, 34, 68, 0.85)';
+        ctx.strokeStyle = broken ? '#fb7185' : isHit ? '#facc15' : 'rgba(56, 189, 248, 0.35)';
+        ctx.lineWidth = isHit ? 2 : 1.2;
+        ctx.beginPath();
+        ctx.roundRect(cx, y0, cellW, 36, 6);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.font = '900 9.5px system-ui';
+        ctx.textAlign = 'left';
+        ctx.fillStyle = broken ? '#fda4af' : isHit ? '#fef08a' : '#bae6fd';
+        ctx.fillText(s.lbl, cx + 6, y0 + 13);
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = broken ? '#fb7185' : '#ffffff';
+        ctx.fillText(broken ? 'BRK' : `${curHp}`, cx + cellW - 6, y0 + 13);
+
+        const bx = cx + 6, by = y0 + 21, bw = cellW - 12, bh = 8;
+        ctx.fillStyle = 'rgba(255,255,255,0.14)';
+        ctx.fillRect(bx, by, bw, bh);
+        if (isHit && snap.hp > curHp) {
+          ctx.fillStyle = '#fde047';
+          ctx.fillRect(bx, by, bw * Math.max(0, Math.min(1, snap.hp / maxHp)), bh);
+        }
+        ctx.fillStyle = broken ? '#ef4444' : pct > 0.45 ? '#38bdf8' : pct > 0.2 ? '#f59e0b' : '#f43f5e';
+        ctx.fillRect(bx, by, bw * pct, bh);
+      });
+      ctx.restore();
+    }
+
+    drawGbaSequence(ctx, W, H) {
+      const seq = this.gbaSeq;
+      if (!seq) return;
+      const t = Math.max(0, Math.min(1, seq.timer / Math.max(0.01, seq.dur)));
+      const dir = seq.attacker.team === 'player' ? 1 : -1;
+      const accent = seq.color;
+
+      ctx.save();
+      const shX = (Math.random() - 0.5) * this.camera.shake * 0.8;
+      const shY = (Math.random() - 0.5) * this.camera.shake * 0.8;
+      ctx.translate(shX, shY);
+
+      const bgColors = {
+        laser: ['#061938', '#0c4a6e'],
+        ballistic: ['#241108', '#7c2d12'],
+        missile: ['#29100a', '#9a3412'],
+        melee: ['#260918', '#881337'],
+        support: ['#05241b', '#065f46']
+      };
+      const [c1, c2] = bgColors[seq.weaponCat] || ['#091730', '#1e3a8a'];
+      const bg = ctx.createLinearGradient(0, 0, W, H);
+      bg.addColorStop(0, c1);
+      bg.addColorStop(1, c2);
+      ctx.fillStyle = bg;
+      ctx.fillRect(-20, -20, W + 40, H + 40);
+
+      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      ctx.beginPath();
+      ctx.moveTo(0, H * 0.12);
+      ctx.lineTo(W, H * 0.02);
+      ctx.lineTo(W, H * 0.82);
+      ctx.lineTo(0, H * 0.94);
+      ctx.closePath();
+      ctx.fill();
+
+      this.drawSpeedlines(ctx, W, H, accent, dir, this.time, 32);
+
+      ctx.fillStyle = '#050b18';
+      ctx.fillRect(-20, -20, W + 40, 34);
+      ctx.fillRect(-20, H - 14, W + 40, 34);
+
+      const scaleBase = Math.max(1.15, Math.min(1.9, Math.min(W / 245, H / 215)));
+
+      // ==================== PHASE 1: PART DEPLOY & CHARGE ====================
+      if (seq.phase === 'deploy') {
+        const slideIn = 1 - Math.pow(1 - Math.min(1, t * 2.5), 3);
+        const atkX = (dir === 1 ? W * 0.30 : W * 0.70) - dir * (1 - slideIn) * 110;
+        const atkY = H * 0.54;
+
+        drawDroid(ctx, atkX, atkY, scaleBase * (1 + t * 0.08), seq.attacker.partIds, {
+          memoryId: seq.attacker.memoryId,
+          facing: dir,
+          time: this.time,
+          attackAnim: { type: seq.weaponCat === 'melee' ? 'melee' : 'ranged', phase: 'windup', t, slot: seq.slot },
+          overdriveReady: seq.isUlt
+        });
+
+        const partX = dir === 1 ? W * 0.72 : W * 0.28;
+        const partY = H * 0.46;
+        const ringR = Math.min(W, H) * 0.22;
+
         ctx.save();
-        if (isMelee || isOverdrive) {
-          // Sweeping crescent plasma slash arcs (inspired directly by VOLT SLASH! North Star #2)
-          ctx.translate(impactX, impactY);
-          ctx.scale(dir, 1);
-          for (let k = 0; k < 3; k++) {
-            const r = 95 + k * 42 + ep * 35;
-            ctx.strokeStyle = k === 1 ? '#ffffff' : (k === 0 ? accent : '#facc15');
-            ctx.lineWidth = (18 - k * 4) * (1 - ep * 0.45);
-            ctx.lineCap = 'round';
-            ctx.beginPath();
-            ctx.arc(-60, 10, r, -1.35 + k * 0.12, 1.15 - k * 0.1);
-            ctx.stroke();
-          }
-        } else if (isSupport) {
-          // Glowing hexagonal energy barrier ripples
-          for (let k = 0; k < 3; k++) {
-            const r = 45 + ep * (95 + k * 48);
-            ctx.strokeStyle = k === 1 ? '#ffffff' : '#38bdf8';
-            ctx.lineWidth = (7 - k * 1.8) * (1 - ep * 0.5);
-            ctx.beginPath();
-            ctx.arc(attX, attY - 12, r, 0, Math.PI * 2);
-            ctx.stroke();
-          }
-        } else {
-          // Blazing anime plasma cannon beam
-          const bx1 = attX + dir * 65;
-          const by1 = attY - 18;
-          ctx.lineCap = 'round';
-          ctx.strokeStyle = accent;
-          ctx.lineWidth = 44 * (1 - ep * 0.35);
-          ctx.beginPath(); ctx.moveTo(bx1, by1); ctx.lineTo(tgtX, tgtY - 10); ctx.stroke();
-          ctx.strokeStyle = '#facc15';
-          ctx.lineWidth = 24 * (1 - ep * 0.35);
-          ctx.beginPath(); ctx.moveTo(bx1, by1); ctx.lineTo(tgtX, tgtY - 10); ctx.stroke();
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 10 * (1 - ep * 0.35);
-          ctx.beginPath(); ctx.moveTo(bx1, by1); ctx.lineTo(tgtX, tgtY - 10); ctx.stroke();
+        ctx.translate(partX, partY);
+        const rg = ctx.createRadialGradient(0, 0, ringR * 0.15, 0, 0, ringR * 1.35);
+        rg.addColorStop(0, 'rgba(255,255,255,0.65)');
+        rg.addColorStop(0.45, accent);
+        rg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.globalAlpha = 0.75;
+        ctx.fillStyle = rg;
+        ctx.beginPath();
+        ctx.arc(0, 0, ringR * 1.35, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+
+        ctx.save();
+        ctx.rotate(this.time * 4.5);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 3.5;
+        ctx.setLineDash([18, 10]);
+        ctx.beginPath();
+        ctx.arc(0, 0, ringR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.save();
+        ctx.rotate(-this.time * 3.2);
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 5;
+        ctx.setLineDash([28, 16]);
+        ctx.beginPath();
+        ctx.arc(0, 0, ringR * 0.84, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        const pImg = getPartAsset(seq.partId);
+        const popScale = (0.7 + 0.35 * slideIn) * (1 + Math.sin(t * Math.PI * 3) * 0.05);
+        const sz = ringR * 1.48 * popScale;
+        if (pImg) {
+          ctx.drawImage(pImg, -sz / 2, -sz / 2, sz, sz);
+        }
+        for (let i = 0; i < 10; i++) {
+          const ang = (i / 10) * Math.PI * 2 + this.time * 3;
+          const dist = ringR * (1.35 - ((t + i * 0.1) % 1) * 1.1);
+          ctx.fillStyle = i % 2 === 0 ? '#ffffff' : '#fef08a';
+          ctx.beginPath();
+          ctx.arc(Math.cos(ang) * dist, Math.sin(ang) * dist, 3.5, 0, Math.PI * 2);
+          ctx.fill();
         }
         ctx.restore();
 
-        // Explosive 12-point Comic Impact Starburst + Flying Gold Sparks
-        if (!isSupport && p > 0.30) {
-          const sp = Math.min(1, (p - 0.30) / 0.45);
-          ctx.save();
-          ctx.translate(impactX, impactY);
-          const starR = 52 + sp * 46;
-          ctx.fillStyle = '#ffffff';
-          ctx.strokeStyle = '#facc15';
-          ctx.lineWidth = 4;
-          ctx.beginPath();
-          for (let i = 0; i < 24; i++) {
-            const a = (i / 24) * Math.PI * 2;
-            const r = i % 2 === 0 ? starR : starR * 0.38;
-            if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
-            else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
-          }
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
+        this.drawGbaBanner(ctx, W, H, `${seq.moveName.toUpperCase()}!`, `${seq.attacker.name.toUpperCase()} // ${seq.slotTitle}`, accent, H * 0.82);
+      }
 
-          // Flying sparks & debris shards
-          for (let i = 0; i < 18; i++) {
-            const a = (i / 18) * Math.PI * 2 + 0.3;
-            const d = 35 + sp * (110 + (i % 4) * 45);
-            ctx.fillStyle = i % 2 === 0 ? '#fef08a' : '#38bdf8';
+      // ==================== PHASE 2: ANIME LOCK-ON TARGETING / AIMING ====================
+      else if (seq.phase === 'aim') {
+        const tgtX = W * 0.5;
+        const tgtY = H * 0.52;
+        const zoom = 1.05 + t * 0.18;
+
+        drawDroid(ctx, tgtX, tgtY, scaleBase * zoom, seq.target.partIds, {
+          memoryId: seq.target.memoryId,
+          facing: seq.target.team === 'player' ? 1 : -1,
+          time: this.time,
+          brokenParts: {
+            optic: seq.target.parts.optic.hp <= 0,
+            lArm: seq.target.parts.lArm.hp <= 0,
+            rArm: seq.target.parts.rArm.hp <= 0,
+            legs: seq.target.parts.legs.hp <= 0
+          }
+        });
+
+        const zoneOffsets = {
+          optic: { x: 0, y: -38 * scaleBase, label: 'HEAD' },
+          lArm: { x: -28 * scaleBase, y: -4 * scaleBase, label: 'LEFT ARM' },
+          rArm: { x: 28 * scaleBase, y: -4 * scaleBase, label: 'RIGHT ARM' },
+          legs: { x: 0, y: 30 * scaleBase, label: 'LEGS' }
+        };
+        const zOff = zoneOffsets[seq.outcome.hitSlot] || zoneOffsets.optic;
+        const lockT = Math.min(1, t / 0.72);
+        const ease = 1 - Math.pow(1 - lockT, 3);
+        const startX = tgtX + (dir === 1 ? -110 : 110);
+        const startY = tgtY - 70;
+        const cx = startX + (tgtX + zOff.x - startX) * ease;
+        const cy = startY + (tgtY + zOff.y - startY) * ease;
+        const locked = t >= 0.72;
+        const retColor = seq.weaponCat === 'support' ? '#10b981' : (locked ? '#f43f5e' : '#38bdf8');
+        const radius = (78 - 44 * ease) * (locked ? (1 + Math.sin((t - 0.72) * 36) * 0.08) : 1);
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.strokeStyle = locked ? 'rgba(244, 63, 94, 0.45)' : 'rgba(56, 189, 248, 0.35)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(-W, 0); ctx.lineTo(-radius - 8, 0);
+        ctx.moveTo(radius + 8, 0); ctx.lineTo(W, 0);
+        ctx.moveTo(0, -H); ctx.lineTo(0, -radius - 8);
+        ctx.moveTo(0, radius + 8); ctx.lineTo(0, H);
+        ctx.stroke();
+
+        ctx.save();
+        ctx.rotate((1 - ease) * 3.8 + this.time * 2.5);
+        ctx.strokeStyle = retColor;
+        ctx.lineWidth = locked ? 4 : 3;
+        ctx.setLineDash([14, 8]);
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius * 0.62, 0, Math.PI * 2);
+        ctx.stroke();
+
+        const b = radius * 0.92;
+        const bl = 13;
+        ctx.strokeStyle = locked ? '#fef08a' : retColor;
+        ctx.lineWidth = 3.5;
+        [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([sx, sy]) => {
+          ctx.beginPath();
+          ctx.moveTo(sx * b, sy * (b - bl));
+          ctx.lineTo(sx * b, sy * b);
+          ctx.lineTo(sx * (b - bl), sy * b);
+          ctx.stroke();
+        });
+
+        ctx.fillStyle = locked ? '#fef08a' : retColor;
+        ctx.beginPath();
+        ctx.arc(0, 0, locked ? 5.5 : 3.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (locked && t < 0.88) {
+          ctx.globalAlpha = 1 - (t - 0.72) / 0.16;
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.arc(0, 0, radius + (t - 0.72) * 260, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        const badgeTxt = seq.weaponCat === 'support'
+          ? `TARGET: ${seq.target.name.toUpperCase()}`
+          : (locked ? `LOCKED ON: ${zOff.label}!` : `AIMING // ${zOff.label}...`);
+        this.drawGbaBanner(ctx, W, H, badgeTxt, `TARGET: ${seq.target.name.toUpperCase()}`, retColor, H * 0.85);
+      }
+
+      // ==================== PHASE 3: WEAPON FIRE / STRIKE IMPACT ====================
+      else if (seq.phase === 'fire') {
+        const tgtX = W * 0.54;
+        const tgtY = H * 0.50;
+        const out = seq.outcome;
+        const hitMoment = t >= 0.18;
+        const flinchAmt = hitMoment && !out.evaded && out.kind === 'damage' ? Math.sin(Math.min(1, (t - 0.18) / 0.4) * Math.PI) : 0;
+        const evadeShift = out.evaded && hitMoment ? Math.sin(Math.min(1, (t - 0.18) / 0.5) * Math.PI) * 75 * dir : 0;
+
+        drawDroid(ctx, tgtX + evadeShift, tgtY, scaleBase * 1.15, seq.target.partIds, {
+          memoryId: seq.target.memoryId,
+          facing: seq.target.team === 'player' ? 1 : -1,
+          time: this.time,
+          flinch: flinchAmt,
+          hitFlash: hitMoment && !out.evaded && out.kind === 'damage' && t < 0.42 ? 1 - (t - 0.18) / 0.24 : 0,
+          shield: seq.target.shield
+        });
+
+        const srcX = dir === 1 ? -20 : W + 20;
+        const srcY = H * 0.46;
+
+        if (seq.weaponCat === 'laser') {
+          const beamW = (seq.isUlt ? 52 : 34) * Math.sin(Math.min(1, t * 1.35) * Math.PI);
+          ctx.save();
+          ctx.strokeStyle = accent;
+          ctx.lineWidth = Math.max(4, beamW * 1.5);
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(srcX, srcY);
+          ctx.lineTo(tgtX + dir * 240, tgtY - 6);
+          ctx.stroke();
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = Math.max(2, beamW * 0.58);
+          ctx.stroke();
+          for (let i = 0; i < 4; i++) {
+            const rp = (t * 2.5 + i * 0.25) % 1;
+            const rx = srcX + (tgtX - srcX) * rp;
+            ctx.strokeStyle = '#fef08a';
+            ctx.lineWidth = 2.5;
             ctx.beginPath();
-            ctx.ellipse(Math.cos(a) * d, Math.sin(a) * d, 11, 3.2, a, 0, Math.PI * 2);
-            ctx.fill();
+            ctx.ellipse(rx, srcY + (tgtY - srcY) * rp, 10, Math.max(12, beamW * 0.75), 0, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          ctx.restore();
+        } else if (seq.weaponCat === 'ballistic') {
+          ctx.save();
+          for (let i = 0; i < 7; i++) {
+            const bt = Math.max(0, Math.min(1, (t - i * 0.06) * 3.2));
+            if (bt <= 0 || bt >= 1) continue;
+            const yOff = (i - 3) * 16;
+            const bx = srcX + (tgtX - srcX) * bt;
+            const by = srcY + yOff + (tgtY - srcY) * bt;
+            ctx.strokeStyle = '#fb923c';
+            ctx.lineWidth = 9;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(bx - dir * 58, by);
+            ctx.lineTo(bx, by);
+            ctx.stroke();
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 3.5;
+            ctx.stroke();
+          }
+          if (hitMoment && !out.evaded) {
+            for (let s = 0; s < 14; s++) {
+              const ang = (s / 14) * Math.PI * 2 + t * 5;
+              const dist = 18 + (t - 0.18) * 170;
+              ctx.fillStyle = s % 2 === 0 ? '#fef08a' : '#f97316';
+              ctx.beginPath();
+              ctx.arc(tgtX + Math.cos(ang) * dist, tgtY + Math.sin(ang) * dist, 5, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+          ctx.restore();
+        } else if (seq.weaponCat === 'missile') {
+          ctx.save();
+          for (let m = 0; m < 4; m++) {
+            const mt = Math.max(0, Math.min(1, (t - m * 0.07) * 2.1));
+            const curve = (m % 2 === 0 ? -1 : 1) * (45 + m * 18);
+            const mx = srcX + (tgtX - srcX) * mt;
+            const my = srcY + (tgtY - srcY) * mt + Math.sin(mt * Math.PI) * curve;
+            ctx.strokeStyle = 'rgba(255,255,255,0.72)';
+            ctx.lineWidth = 7;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(srcX, srcY);
+            ctx.quadraticCurveTo((srcX + tgtX) * 0.5, srcY + curve * 1.4, mx, my);
+            ctx.stroke();
+            if (mt < 0.92) {
+              ctx.fillStyle = '#f97316';
+              ctx.beginPath();
+              ctx.arc(mx, my, 8, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = '#ffffff';
+              ctx.beginPath();
+              ctx.arc(mx, my, 4, 0, Math.PI * 2);
+              ctx.fill();
+            } else {
+              const blastR = 24 + (t - 0.18) * 95;
+              const bx = tgtX + (m - 1.5) * 26;
+              const by = tgtY + (m % 2 === 0 ? -18 : 16);
+              const eg = ctx.createRadialGradient(bx, by, 4, bx, by, blastR);
+              eg.addColorStop(0, '#ffffff');
+              eg.addColorStop(0.35, '#fef08a');
+              eg.addColorStop(0.7, '#f97316');
+              eg.addColorStop(1, 'rgba(239,68,68,0)');
+              ctx.fillStyle = eg;
+              ctx.beginPath();
+              ctx.arc(bx, by, blastR, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+          ctx.restore();
+        } else if (seq.weaponCat === 'melee') {
+          ctx.save();
+          const slashP = Math.min(1, t * 2.4);
+          ctx.translate(tgtX, tgtY);
+          ctx.rotate(dir * -0.55);
+          ctx.strokeStyle = accent;
+          ctx.lineWidth = 22 * (1 - t * 0.5);
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(-140, -90);
+          ctx.lineTo(-140 + 280 * slashP, -90 + 180 * slashP);
+          ctx.stroke();
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 9 * (1 - t * 0.5);
+          ctx.stroke();
+          if (t > 0.22) {
+            const sp2 = Math.min(1, (t - 0.22) * 3.2);
+            ctx.rotate(1.1);
+            ctx.strokeStyle = '#fef08a';
+            ctx.lineWidth = 14 * (1 - t * 0.45);
+            ctx.beginPath();
+            ctx.moveTo(-120, -60);
+            ctx.lineTo(-120 + 240 * sp2, -60 + 120 * sp2);
+            ctx.stroke();
+          }
+          ctx.restore();
+        } else {
+          ctx.save();
+          for (let r = 0; r < 3; r++) {
+            const rp = (t + r * 0.28) % 1;
+            ctx.globalAlpha = 1 - rp;
+            ctx.strokeStyle = '#34d399';
+            ctx.lineWidth = 5;
+            ctx.beginPath();
+            ctx.arc(tgtX, tgtY, 34 + rp * 110, 0, Math.PI * 2);
+            ctx.stroke();
           }
           ctx.restore();
         }
+
+        if (t > 0.16 && t < 0.28 && !out.evaded) {
+          ctx.fillStyle = `rgba(255,255,255,${0.55 * (1 - (t - 0.16) / 0.12)})`;
+          ctx.fillRect(-20, -20, W + 40, H + 40);
+        }
+
+        if (hitMoment) {
+          const dp = Math.min(1, (t - 0.18) / 0.22);
+          const bounce = 0.65 + Math.sin(dp * Math.PI * 0.65) * 0.55;
+          let txt = '';
+          let txtColor = '#ffffff';
+          if (out.kind === 'support') {
+            txt = out.effect === 'shield' ? `+${out.amt} SHIELD!` : out.effect === 'heal' ? `+${out.amt} REPAIR!` : out.effect === 'scan' ? 'SCANNED!' : 'ATB JAMMED!';
+            txtColor = '#6ee7b7';
+          } else if (out.evaded) {
+            txt = 'EVADED!';
+            txtColor = '#e2e8f0';
+          } else {
+            txt = out.isCrit ? `CRITICAL! -${out.dmg}` : `-${out.dmg}`;
+            txtColor = out.isCrit ? '#fde047' : (out.elemMult > 1 ? '#fbbf24' : '#ffffff');
+          }
+          ctx.save();
+          ctx.translate(tgtX, tgtY - 78);
+          ctx.scale(bounce, bounce);
+          ctx.font = `italic 900 ${out.isCrit ? 34 : 40}px system-ui`;
+          ctx.textAlign = 'center';
+          ctx.lineWidth = 8;
+          ctx.lineJoin = 'round';
+          ctx.strokeStyle = '#090d1a';
+          ctx.strokeText(txt, 0, 0);
+          ctx.fillStyle = txtColor;
+          ctx.fillText(txt, 0, 0);
+          ctx.restore();
+        }
+
+        this.drawPartArmorStrip(ctx, W, H, seq, hitMoment ? Math.min(1, (t - 0.18) / 0.4) : 0);
       }
 
-      // 5. Bold Slanted Comic-Anime Move Title (North Star #2: "VOLT SLASH!")
-      const moveText = ((ca.actionName || ca.label || ca.moveName || 'STRIKE') + '!').toUpperCase();
-      ctx.save();
-      ctx.translate(W * 0.06, H * 0.88);
-      ctx.rotate(-0.06);
-      const fontSize = Math.max(26, Math.min(52, Math.round(W * 0.088)));
-      ctx.font = `italic 900 ${fontSize}px system-ui, -apple-system, sans-serif`;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'alphabetic';
+      // ==================== PHASE 4: PART ARMOR DRAIN & EXPLOSIVE PART-BREAK ====================
+      else if (seq.phase === 'damage') {
+        const tgtX = W * 0.5;
+        const tgtY = H * 0.45;
+        const out = seq.outcome;
+        const broken = out.partBroken;
 
-      // Thick black ink comic shadow
-      ctx.lineWidth = 11;
-      ctx.lineJoin = 'round';
-      ctx.strokeStyle = '#090d1a';
-      ctx.strokeText(moveText, 5, 6);
-      ctx.strokeText(moveText, 0, 0);
+        drawDroid(ctx, tgtX, tgtY, scaleBase * (broken ? 1.22 : 1.1), seq.target.partIds, {
+          memoryId: seq.target.memoryId,
+          facing: seq.target.team === 'player' ? 1 : -1,
+          time: this.time,
+          flinch: broken ? Math.max(0, 1 - t * 1.4) : 0,
+          hitFlash: broken && t < 0.25 ? 1 - t * 4 : 0,
+          brokenParts: {
+            optic: seq.target.parts.optic.hp <= 0,
+            lArm: seq.target.parts.lArm.hp <= 0,
+            rArm: seq.target.parts.rArm.hp <= 0,
+            legs: seq.target.parts.legs.hp <= 0
+          }
+        });
 
-      // Vibrant white-to-gold anime gradient fill
-      const tg = ctx.createLinearGradient(0, -fontSize, 0, 6);
-      tg.addColorStop(0, '#ffffff');
-      tg.addColorStop(0.52, '#fef08a');
-      tg.addColorStop(1, '#f97316');
-      ctx.fillStyle = tg;
-      ctx.fillText(moveText, 0, 0);
+        if (broken) {
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, 1 - t * 1.3);
+          ctx.strokeStyle = '#fb7185';
+          ctx.lineWidth = 10 * (1 - t);
+          ctx.beginPath();
+          ctx.arc(tgtX, tgtY - 6, 20 + t * 210, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.strokeStyle = '#fef08a';
+          ctx.lineWidth = 4 * (1 - t);
+          ctx.beginPath();
+          ctx.arc(tgtX, tgtY - 6, 12 + t * 155, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
 
-      // Attacker subtitle tag
-      ctx.font = `800 ${Math.max(12, Math.round(fontSize * 0.28))}px system-ui`;
-      ctx.fillStyle = '#38bdf8';
-      ctx.strokeStyle = '#090d1a';
-      ctx.lineWidth = 4;
-      const sub = `${ca.attacker.name.toUpperCase()} // ${(ca.type || 'ACTION').toUpperCase()}`;
-      ctx.strokeText(sub, 4, -fontSize - 4);
-      ctx.fillText(sub, 4, -fontSize - 4);
-      ctx.restore();
+          ctx.save();
+          seq.shards.forEach((sh) => {
+            const sx = tgtX + sh.vx * t;
+            const sy = tgtY - 8 + sh.vy * t + 260 * t * t;
+            ctx.save();
+            ctx.translate(sx, sy);
+            ctx.rotate(sh.rot + sh.vrot * t);
+            ctx.globalAlpha = Math.max(0, 1 - t * 0.9);
+            ctx.fillStyle = sh.color;
+            ctx.strokeStyle = '#090d1a';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(-sh.size, -sh.size * 0.5);
+            ctx.lineTo(sh.size, 0);
+            ctx.lineTo(-sh.size * 0.3, sh.size * 0.7);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+            ctx.restore();
+          });
+          ctx.restore();
 
-      // Comic Damage Burst Number on impact!
-      if (ca.dmgText && p > 0.36) {
-        ctx.save();
-        const dp = Math.min(1, (p - 0.36) / 0.20);
-        const sc = 0.7 + dp * 0.45;
-        ctx.translate(tgtX, tgtY - 72);
-        ctx.scale(sc, sc);
-        ctx.font = 'italic 900 38px system-ui';
+          const partName = out.hitSlot === 'optic' ? 'HEAD' : out.hitSlot === 'lArm' ? 'LEFT ARM' : out.hitSlot === 'rArm' ? 'RIGHT ARM' : 'LEGS';
+          this.drawGbaBanner(ctx, W, H, `${partName} DESTROYED!`, `PART BREAK // ${seq.target.name.toUpperCase()}`, '#f43f5e', H * 0.71);
+        }
+
+        this.drawPartArmorStrip(ctx, W, H, seq, 1);
+      }
+
+      if (seq.fastForward) {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+        ctx.beginPath();
+        ctx.roundRect(W - 62, 18, 52, 22, 11);
+        ctx.fill();
+        ctx.fillStyle = '#fef08a';
+        ctx.font = '900 11px system-ui';
         ctx.textAlign = 'center';
-        ctx.lineWidth = 8;
-        ctx.strokeStyle = '#090d1a';
-        ctx.strokeText(ca.dmgText, 0, 0);
-        ctx.fillStyle = ca.isCrit ? '#facc15' : '#ffffff';
-        ctx.fillText(ca.dmgText, 0, 0);
-        ctx.restore();
+        ctx.fillText('⏩ 2x', W - 36, 33);
       }
 
       ctx.restore();
