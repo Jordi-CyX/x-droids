@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>X Droids — Anime Tactical Mecha RPG</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="description" content="X Droids: Hand-drawn cel-shaded anime modular mecha RPG. Explore Aeria Coast, mix & match X-Parts, upgrade to Lv.10, climb the 15-Floor Sky-Tower, and dominate 3v3 ATB X-Clashes.">
+  <meta name="theme-color" content="#0b1d3a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="X Droids">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Crect width=%2764%27 height=%2764%27 rx=%2714%27 fill=%27%230b1d3a%27/%3E%3Cpath d=%27M16 16 L48 48 M48 16 L16 48%27 stroke=%27%2338bdf8%27 stroke-width=%278%27 stroke-linecap=%27round%27/%3E%3Ccircle cx=%2732%27 cy=%2732%27 r=%278%27 fill=%27%23facc15%27/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app">
+    <!-- TOP ANIME RPG HUD -->
+    <header id="hud" class="hud hidden">
+      <div class="hud-left">
+        <div class="sector-pill">
+          <span class="compass-icon" aria-hidden="true">&#10022;</span>
+          <span id="hudSector">Aeria Coast</span>
+        </div>
+      </div>
+      <div class="hud-center">
+        <div id="hudObjective" class="objective-banner">Talk to Mara to choose your starter X Droid</div>
+      </div>
+      <div class="hud-right">
+        <div class="cr-pill" title="Credits">
+          <span class="cr-tag">CR</span>
+          <span id="hudCredits">240</span>
+        </div>
+        <div class="scrap-pill" title="Salvage Scrap for Upgrade Forge">
+          <span class="scrap-tag">SCRAP</span>
+          <span id="hudScrap">15</span>
+        </div>
+        <button id="btnQuickHangar" class="hud-chip-btn" type="button" title="Open Hangar">HANGAR</button>
+        <button id="btnQuickArena" class="hud-chip-btn accent" type="button" title="Rank Ladder & Sky-Tower">ARENA</button>
+        <button id="btnMute" class="icon-btn" type="button" aria-label="Toggle audio" title="Audio">&#128266;</button>
+        <button id="btnDeck" class="deck-btn" type="button">DECK</button>
+      </div>
+    </header>
+
+    <!-- MAIN WORLD VIEWPORT -->
+    <main id="worldStage" class="world-stage">
+      <canvas id="worldCanvas" aria-label="X Droids Aeria Coast 2D World"></canvas>
+
+      <!-- PAINTED ANIME MINIMAP -->
+      <div id="minimapWrap" class="minimap-wrap hidden">
+        <canvas id="minimapCanvas" width="128" height="96"></canvas>
+        <div class="minimap-label" id="minimapLabel">AERIA COAST</div>
+      </div>
+
+      <!-- INTERACT PROMPT / ACTION BUTTON -->
+      <button id="btnInteract" class="interact-fab hidden" type="button">
+        <span class="interact-key">ACT</span>
+        <span id="interactLabel">Talk</span>
+      </button>
+
+      <!-- OPTIONAL VIRTUAL D-PAD -->
+      <div id="dpad" class="dpad hidden" aria-label="Virtual D-Pad">
+        <button class="dpad-btn up" data-dir="up" type="button" aria-label="Move up">&#9650;</button>
+        <button class="dpad-btn left" data-dir="left" type="button" aria-label="Move left">&#9664;</button>
+        <button class="dpad-btn center" data-dir="act" type="button" aria-label="Interact">OK</button>
+        <button class="dpad-btn right" data-dir="right" type="button" aria-label="Move right">&#9654;</button>
+        <button class="dpad-btn down" data-dir="down" type="button" aria-label="Move down">&#9660;</button>
+      </div>
+
+      <!-- ANIME VISUAL-NOVEL DIALOGUE BAR -->
+      <section id="dialogueBox" class="dialogue-box hidden" aria-live="polite">
+        <div class="dialogue-portrait-wrap">
+          <canvas id="portraitCanvas" width="160" height="160"></canvas>
+          <div id="dialogueSpeaker" class="dialogue-speaker">MARA</div>
+        </div>
+        <div class="dialogue-body">
+          <p id="dialogueText" class="dialogue-text"></p>
+          <div class="dialogue-hint">Tap or press Space to continue &#9662;</div>
+        </div>
+      </section>
+    </main>
+
+    <!-- FULL-BLEED ANIME KEY-ART TITLE SCREEN -->
+    <section id="titleScreen" class="overlay title-screen">
+      <div class="title-keyart-bg" aria-hidden="true"></div>
+      <div class="title-vignette" aria-hidden="true"></div>
+      <div class="title-shell">
+        <div class="title-header-block">
+          <div class="title-badge">AERIA COAST // MODULAR ANIME MECHA RPG</div>
+          <h1 class="title-logo" aria-label="X DROIDS">
+            <span class="logo-x">X</span><span class="logo-rest">DROIDS</span>
+          </h1>
+          <p class="title-sub">ASSEMBLE &bull; FORGE &bull; 3V3 ANIME X-CLASH</p>
+        </div>
+
+        <canvas id="titleDroidCanvas" width="2" height="2" class="sr-only" aria-hidden="true"></canvas>
+
+        <div class="title-footer-block">
+          <div class="title-actions">
+            <button id="btnNewGame" class="rpg-btn rpg-btn-play" type="button">PLAY</button>
+            <button id="btnContinue" class="rpg-btn rpg-btn-continue hidden" type="button">CONTINUE</button>
+          </div>
+          <div class="title-foot">22 Rivals &bull; 15-Floor Sky-Tower &bull; Lv.10 Part Forge &bull; Local Save</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- STARTER SELECTION OVERLAY -->
+    <section id="starterOverlay" class="overlay hidden">
+      <div class="modal-card starter-card">
+        <div class="modal-header">
+          <div>
+            <div class="kicker">MARA'S WORKSHOP // CHASSIS BRIEFING</div>
+            <h2>Choose Your Starter X Droid</h2>
+          </div>
+        </div>
+        <p class="modal-lead">Pick your first modular chassis to begin your Operator career in <b>Aeria Coast</b>.</p>
+        <div id="starterGrid" class="starter-grid"></div>
+        <div class="starter-footer">
+          <button id="btnConfirmStarter" class="btn-primary" type="button" disabled>SELECT CHASSIS</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- FULL-SCREEN ANIME X-CLASH BATTLE OVERLAY -->
+    <section id="battleOverlay" class="battle-overlay hidden">
+      <div class="battle-topbar">
+        <div class="battle-title-group">
+          <span class="battle-tag">X-CLASH</span>
+          <span id="battleOpponentName" class="battle-opp">VS JAX</span>
+          <span id="battleTerrainBadge" class="terrain-badge">Sky-Park Court</span>
+        </div>
+        <div class="battle-controls-top">
+          <button id="btnBattleSpeed" class="chip-btn" type="button">1x</button>
+          <button id="btnBattleAuto" class="chip-btn" type="button">AUTO: OFF</button>
+          <button id="btnBattleMute" class="chip-btn" type="button" aria-label="Toggle audio">&#128266;</button>
+        </div>
+      </div>
+
+      <!-- FULL-BLEED ANIME BATTLE ARENA -->
+      <div id="battleArenaWrap" class="battle-arena-wrap">
+        <div id="battleCameraRig" class="battle-camera-rig">
+          <canvas id="battleCanvas" width="960" height="540"></canvas>
+        </div>
+        <div id="battleBanner" class="battle-banner hidden"></div>
+      </div>
+
+      <!-- SLANTED ANIME JRPG BATTLE HUD -->
+      <div class="battle-hud-shell">
+        <div class="battle-status-row">
+          <div id="allyStatusCol" class="status-col"></div>
+          <div id="enemyStatusCol" class="status-col"></div>
+        </div>
+
+        <div class="battle-bottom">
+          <div id="battleLog" class="battle-log">X-Clash initialized. Systems online.</div>
+          <div id="battleCommandPanel" class="battle-commands">
+            <div id="commandHeader" class="command-header">Charging ATB gauges...</div>
+            <div id="commandButtons" class="command-grid"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- BATTLE RESULT & LOOT DROP MODAL -->
+      <div id="battleResultModal" class="sub-overlay hidden">
+        <div class="modal-card result-card">
+          <div id="resultKicker" class="kicker">X-CLASH COMPLETE</div>
+          <h2 id="resultTitle">VICTORY</h2>
+          <div id="resultSummary" class="result-summary"></div>
+          <div id="dropSection" class="drop-section hidden">
+            <h3>Salvage Protocol — Pick 1 of 3 X-Parts</h3>
+            <div id="dropChoices" class="drop-grid"></div>
+          </div>
+          <button id="btnResultContinue" class="btn-primary hidden" type="button">RETURN TO AERIA COAST</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ANIME DECK / HANGAR OVERLAY -->
+    <section id="garageOverlay" class="overlay hidden">
+      <div class="modal-card full-modal garage-modal">
+        <div class="modal-header">
+          <div>
+            <div class="kicker">DECK // HANGAR &amp; UPGRADE FORGE</div>
+            <h2>X Droid Hangar</h2>
+          </div>
+          <div class="header-right-group">
+            <div class="cr-pill"><span class="cr-tag">CR</span><span id="garageCredits">0</span></div>
+            <div class="scrap-pill"><span class="scrap-tag">SCRAP</span><span id="garageScrap">0</span></div>
+            <button class="close-btn" data-close="garageOverlay" type="button">&times;</button>
+          </div>
+        </div>
+
+        <div class="garage-squad-bar" id="garageSquadBar"></div>
+
+        <div class="garage-layout">
+          <!-- LEFT / TOP: UNCLIPPED HOLOGRAPHIC BAY PREVIEW & STATS -->
+          <div class="garage-left">
+            <div class="preview-stage">
+              <canvas id="garagePreviewCanvas" width="420" height="320"></canvas>
+              <div id="garageMemBanner" class="mem-banner">X-MEMORY: VOLT</div>
+              <div id="garageSetSkill" class="set-skill-pill">No 4/4 Set-Skill Active</div>
+            </div>
+            <div class="nickname-row">
+              <input id="garageNickname" type="text" maxlength="16" placeholder="Droid Codename" aria-label="Droid Codename">
+              <button id="btnSaveNickname" class="chip-btn" type="button">RENAME</button>
+            </div>
+            <div id="garageStatsBox" class="stats-box"></div>
+            <div class="pedestal-stage-wrap hidden">
+              <canvas id="garagePedestalCanvas" width="600" height="176" aria-label="Squad Pedestals"></canvas>
+            </div>
+            <div class="preset-row">
+              <span class="preset-label">Presets:</span>
+              <div id="garagePresets" class="preset-buttons"></div>
+            </div>
+          </div>
+
+          <!-- RIGHT / BOTTOM: MODULAR SLOTS, UPGRADE FORGE & INVENTORY -->
+          <div class="garage-right">
+            <div class="slot-tabs" id="garageSlotTabs">
+              <button class="slot-tab active" data-slot="optic" type="button">Head</button>
+              <button class="slot-tab" data-slot="lArm" type="button">L-Arm</button>
+              <button class="slot-tab" data-slot="rArm" type="button">R-Arm</button>
+              <button class="slot-tab" data-slot="legs" type="button">Legs</button>
+              <button class="slot-tab" data-slot="memory" type="button">Memory</button>
+            </div>
+            <div id="garageEquippedInfo" class="equipped-info"></div>
+            <div id="garagePartList" class="part-list"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PARTS EXCHANGE OVERLAY -->
+    <section id="exchangeOverlay" class="overlay hidden">
+      <div class="modal-card full-modal">
+        <div class="modal-header">
+          <div>
+            <div class="kicker">AERIA COAST // PARTS MARKET</div>
+            <h2>Parts Shop</h2>
+          </div>
+          <div class="header-right-group">
+            <div class="cr-pill"><span class="cr-tag">CR</span><span id="exchangeCredits">0</span></div>
+            <button class="close-btn" data-close="exchangeOverlay" type="button">&times;</button>
+          </div>
+        </div>
+        <div class="tab-bar" id="exchangeTabs">
+          <button class="tab-btn active" data-tab="buyParts" type="button">Buy X-Parts</button>
+          <button class="tab-btn" data-tab="buyMemories" type="button">Buy X-Memories</button>
+          <button class="tab-btn" data-tab="sellParts" type="button">Sell Parts (50%)</button>
+        </div>
+        <div id="exchangeList" class="exchange-list"></div>
+      </div>
+    </section>
+
+    <!-- OPERATOR DECK / ARENA / SKY-TOWER / BOUNTIES OVERLAY -->
+    <section id="deckOverlay" class="overlay hidden">
+      <div class="modal-card full-modal">
+        <div class="modal-header">
+          <div>
+            <div class="kicker">OPERATOR TERMINAL // KAI</div>
+            <h2>Operator Deck</h2>
+          </div>
+          <button class="close-btn" data-close="deckOverlay" type="button">&times;</button>
+        </div>
+        <div class="tab-bar" id="deckTabs">
+          <button class="tab-btn active" data-tab="arena" type="button">Rank &amp; Tower</button>
+          <button class="tab-btn" data-tab="bounties" type="button">Bounties &amp; Quests</button>
+          <button class="tab-btn" data-tab="squad" type="button">Squad &amp; Memories</button>
+          <button class="tab-btn" data-tab="collection" type="button">Sets &amp; Parts</button>
+          <button class="tab-btn" data-tab="settings" type="button">Settings</button>
+        </div>
+        <div id="deckContent" class="deck-content"></div>
+      </div>
+    </section>
+
+    <!-- TOAST NOTIFICATION -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  </div>
+
+  <noscript>
+    <div style="position:fixed;inset:0;display:grid;place-items:center;background:#0b1d3a;color:#e2e8f0;font-family:sans-serif;padding:24px;text-align:center;">
+      X Droids requires JavaScript to run.
+    </div>
+  </noscript>
+
+  <script src="data.js"></script>
+  <script src="audio.js"></script>
+  <script src="renderer.js"></script>
+  <script src="battle.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
