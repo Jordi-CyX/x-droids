@@ -323,7 +323,7 @@
         const rect = worldCanvas.getBoundingClientRect();
         const sx = e.clientX - rect.left;
         const sy = e.clientY - rect.top;
-        const { tx, ty } = this.worldRenderer.screenToTile(sx, sy);
+        const { tx, ty } = this.worldRenderer.screenToTile(sx, sy, MAPS[this.state.currentMap]);
         this.handleWorldTap(tx, ty);
       });
 
@@ -560,15 +560,23 @@
 
     bfsPath(map, sx, sy, gx, gy, stopAdjacent = false) {
       const key = (x, y) => `${x},${y}`;
-      const q = [[sx, sy]];
-      const prev = {};
-      prev[key(sx, sy)] = null;
-      const dirs = [[0, -1], [0, 1], [-1, 0], [1, 0]];
+      const open = [{ x: sx, y: sy, g: 0 }];
+      const distMap = { [key(sx, sy)]: 0 };
+      const prev = { [key(sx, sy)]: null };
+      const dirs = [
+        [0, -1, 1], [0, 1, 1], [-1, 0, 1], [1, 0, 1],
+        [-1, -1, 1.414], [1, -1, 1.414], [-1, 1, 1.414], [1, 1, 1.414]
+      ];
 
-      while (q.length > 0) {
-        const [cx, cy] = q.shift();
-        const dist = Math.abs(cx - gx) + Math.abs(cy - gy);
-        if ((stopAdjacent && dist === 1) || (!stopAdjacent && cx === gx && cy === gy)) {
+      while (open.length > 0) {
+        let bestIdx = 0;
+        for (let i = 1; i < open.length; i++) {
+          if (open[i].g < open[bestIdx].g) bestIdx = i;
+        }
+        const curNode = open.splice(bestIdx, 1)[0];
+        const cx = curNode.x, cy = curNode.y;
+        const mDist = Math.abs(cx - gx) + Math.abs(cy - gy);
+        if ((stopAdjacent && mDist === 1) || (!stopAdjacent && cx === gx && cy === gy)) {
           const path = [];
           let cur = [cx, cy];
           while (cur && !(cur[0] === sx && cur[1] === sy)) {
@@ -577,13 +585,20 @@
           }
           return path;
         }
-        for (const [dx, dy] of dirs) {
+        for (const [dx, dy, cost] of dirs) {
           const nx = cx + dx;
           const ny = cy + dy;
+          if (!this.isWalkable(map, nx, ny)) continue;
+          // Prevent diagonal corner-cutting through walls/buildings
+          if (dx !== 0 && dy !== 0) {
+            if (!this.isWalkable(map, cx + dx, cy) || !this.isWalkable(map, cx, cy + dy)) continue;
+          }
           const k = key(nx, ny);
-          if (!(k in prev) && this.isWalkable(map, nx, ny)) {
+          const ng = curNode.g + cost;
+          if (!(k in distMap) || ng < distMap[k]) {
+            distMap[k] = ng;
             prev[k] = [cx, cy];
-            q.push([nx, ny]);
+            open.push({ x: nx, y: ny, g: ng });
           }
         }
       }
@@ -1717,21 +1732,38 @@
         return;
       }
 
-      // Keyboard / D-Pad directional movement
-      let mx = 0, my = 0;
-      if (this.keys.ArrowUp || this.keys.KeyW || this.keys.DPAD_up) my = -1;
-      else if (this.keys.ArrowDown || this.keys.KeyS || this.keys.DPAD_down) my = 1;
-      else if (this.keys.ArrowLeft || this.keys.KeyA || this.keys.DPAD_left) mx = -1;
-      else if (this.keys.ArrowRight || this.keys.KeyD || this.keys.DPAD_right) mx = 1;
+      // Keyboard / D-Pad 8-directional isometric screen-space movement
+      let sxIn = 0, syIn = 0;
+      if (this.keys.ArrowUp || this.keys.KeyW || this.keys.DPAD_up) syIn -= 1;
+      if (this.keys.ArrowDown || this.keys.KeyS || this.keys.DPAD_down) syIn += 1;
+      if (this.keys.ArrowLeft || this.keys.KeyA || this.keys.DPAD_left) sxIn -= 1;
+      if (this.keys.ArrowRight || this.keys.KeyD || this.keys.DPAD_right) sxIn += 1;
 
-      if (mx !== 0 || my !== 0) {
+      if (sxIn !== 0 || syIn !== 0) {
         this.state.walkPath = [];
         this.state.walkTarget = null;
         this.state.pendingInteract = null;
-        p.dir = my < 0 ? 'up' : my > 0 ? 'down' : mx < 0 ? 'left' : 'right';
-        const nx = p.x + mx;
-        const ny = p.y + my;
-        if (this.isWalkable(map, nx, ny)) {
+        // Map screen-space input to isometric tile delta:
+        // Screen UP = (-1,-1), DOWN = (1,1), LEFT = (-1,1), RIGHT = (1,-1)
+        const mx = Math.sign(sxIn + syIn);
+        const my = Math.sign(syIn - sxIn);
+        p.dir = sxIn < 0 ? 'left' : sxIn > 0 ? 'right' : syIn < 0 ? 'up' : 'down';
+
+        let nx = p.x + mx;
+        let ny = p.y + my;
+        let canStep = this.isWalkable(map, nx, ny) &&
+          (mx === 0 || my === 0 || (this.isWalkable(map, p.x + mx, p.y) && this.isWalkable(map, p.x, p.y + my)));
+
+        // Smooth wall-sliding on isometric diagonals
+        if (!canStep && mx !== 0 && my !== 0) {
+          if (this.isWalkable(map, p.x + mx, p.y)) {
+            nx = p.x + mx; ny = p.y; canStep = true;
+          } else if (this.isWalkable(map, p.x, p.y + my)) {
+            nx = p.x; ny = p.y + my; canStep = true;
+          }
+        }
+
+        if (canStep) {
           p.x = nx;
           p.y = ny;
           AUDIO.playSfx('step');
@@ -1743,14 +1775,18 @@
         return;
       }
 
-      // Follow Tap-to-Walk BFS path
+      // Follow Tap-to-Walk 8-directional path
       if (this.state.walkPath.length > 0) {
         const nextTile = this.state.walkPath.shift();
         if (this.isWalkable(map, nextTile.x, nextTile.y)) {
           const stepDx = nextTile.x - p.x;
           const stepDy = nextTile.y - p.y;
           if (stepDx !== 0 || stepDy !== 0) {
-            p.dir = stepDy < 0 ? 'up' : stepDy > 0 ? 'down' : stepDx < 0 ? 'left' : 'right';
+            const isoScreenDx = stepDx - stepDy;
+            const isoScreenDy = stepDx + stepDy;
+            if (isoScreenDx < 0) p.dir = 'left';
+            else if (isoScreenDx > 0) p.dir = 'right';
+            else p.dir = isoScreenDy < 0 ? 'up' : 'down';
           }
           p.x = nextTile.x;
           p.y = nextTile.y;
