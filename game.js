@@ -810,13 +810,18 @@
     // ==================== BATTLE XP HELPER ====================
     awardBattleXp(xpUsed, baseBonus) {
       const lines = [];
+      const safeUsed = xpUsed && typeof xpUsed === 'object' ? xpUsed : {};
       const activeMems = new Set(this.state.squad.slice(0, this.state.unlockedSlots).map(d => d.memoryId));
       activeMems.forEach(memId => {
         const prog = this.state.memories[memId];
         if (!prog) return;
-        const used = xpUsed[memId] || { melee: 10, ranged: 10, support: 10 };
+        const used = safeUsed[memId] || {
+          melee: typeof safeUsed.melee === 'number' ? safeUsed.melee : 10,
+          ranged: typeof safeUsed.ranged === 'number' ? safeUsed.ranged : 10,
+          support: typeof safeUsed.support === 'number' ? safeUsed.support : 10
+        };
         ['melee', 'ranged', 'support'].forEach(cat => {
-          const gain = (used[cat] || 0) + Math.round(baseBonus * 0.35);
+          const gain = (used[cat] || 0) + Math.round((baseBonus || 15) * 0.35);
           if (gain <= 0) return;
           prog[cat + 'Xp'] = (prog[cat + 'Xp'] || 0) + gain;
           const lvKey = cat + 'Lv';
@@ -825,11 +830,12 @@
             prog[cat + 'Xp'] -= lv * 60;
             lv++;
             prog[lvKey] = lv;
-            lines.push(`<b style="color:#e879f9">${XMEMORIES[memId].name} ${cat.toUpperCase()} LV.${lv}!</b>`);
+            const memName = (XMEMORIES[memId] && XMEMORIES[memId].name) || memId;
+            lines.push(`<b style="color:#e879f9">${memName} ${cat.toUpperCase()} LV.${lv}!</b>`);
           }
         });
       });
-      return lines.join(' &bull; ');
+      return lines;
     }
 
     // ==================== GARAGE UI ====================

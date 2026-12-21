@@ -43,14 +43,14 @@
     Object.keys(ASSET_MANIFEST).forEach((key) => {
       const img = new Image();
       img.decoding = 'async';
-      img.src = ASSET_MANIFEST[key] + '?v=7';
+      img.src = ASSET_MANIFEST[key] + '?v=8';
       ASSETS[key] = img;
     });
     const partKeys = ['chassis_pro', 'chassis_scrap', ...Object.keys(XPART_BY_ID)];
     partKeys.forEach((pid) => {
       const img = new Image();
       img.decoding = 'async';
-      img.src = 'assets/parts/' + pid + '.webp?v=7';
+      img.src = 'assets/parts/' + pid + '.webp?v=8';
       PART_ASSETS[pid] = img;
     });
   }
@@ -67,7 +67,7 @@
   }
 
   function getPartAssetPath(pid) {
-    return 'assets/parts/' + pid + '.webp?v=7';
+    return 'assets/parts/' + pid + '.webp?v=8';
   }
 
   function hexToRgba(hex, alpha) {
@@ -3073,8 +3073,296 @@
     }
   }
 
+
+  // =========================================================================
+  // COMPACT GBA MINI-DROID RENDERER (Overview Run Field — High Readability)
+  // Crisp cel-shaded chibi-mecha proportions with bold dark ink outlines,
+  // recognizable part silhouettes, bouncy stride, and team trim.
+  // =========================================================================
+  function drawMiniDroid(ctx, cx, cy, scale, partsMap, opts = {}) {
+    const optic = XPART_BY_ID[partsMap && partsMap.optic] || null;
+    const lArm = XPART_BY_ID[partsMap && partsMap.lArm] || null;
+    const rArm = XPART_BY_ID[partsMap && partsMap.rArm] || null;
+    const legs = XPART_BY_ID[partsMap && partsMap.legs] || null;
+    const mem = MEMORY_BY_ID[opts.memoryId || 'volt'] || { color: '#38bdf8' };
+
+    const facing = opts.facing === -1 ? -1 : 1;
+    const t = opts.time || 0;
+    const phase = opts.phaseOffset || 0;
+    const running = !!opts.running;
+    const returning = !!opts.returning;
+    const ko = !!opts.ko;
+    const flinch = opts.flinch || 0;
+    const hitFlash = opts.hitFlash || 0;
+    const broken = opts.broken || {};
+    const teamColor = opts.team === 'enemy' ? '#fb7185' : '#38bdf8';
+
+    const headPri = (optic && optic.visual && optic.visual.primary) || '#e2e8f0';
+    const headAcc = (optic && optic.visual && optic.visual.accent) || mem.color || '#38bdf8';
+    const lPri = (lArm && lArm.visual && lArm.visual.primary) || headPri;
+    const lAcc = (lArm && lArm.visual && lArm.visual.accent) || headAcc;
+    const rPri = (rArm && rArm.visual && rArm.visual.primary) || headPri;
+    const rAcc = (rArm && rArm.visual && rArm.visual.accent) || headAcc;
+    const legPri = (legs && legs.visual && legs.visual.primary) || '#475569';
+    const legAcc = (legs && legs.visual && legs.visual.accent) || teamColor;
+    const driveType = ((legs && legs.driveType) || 'Biped').toLowerCase();
+
+    // Bouncy GBA chibi kinematics
+    const speed = running ? 18 : returning ? 15 : 4.2;
+    const stride = (running || returning) ? Math.sin(t * speed + phase) : 0;
+    const bounce = ko ? 12 : (running ? Math.abs(Math.sin(t * speed + phase)) * -6.5 : Math.sin(t * 4.2 + phase) * 2.2);
+    const lean = ko ? -0.35 : (running ? 0.16 : returning ? -0.10 : flinch > 0.1 ? -0.22 * flinch : 0);
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(scale, scale);
+
+    // Clean oval ground shadow
+    ctx.save();
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
+    ctx.beginPath();
+    ctx.ellipse(0, 26, ko ? 24 : 20, 6.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.scale(facing, 1);
+    ctx.translate(flinch > 0.05 ? -flinch * 7 : 0, bounce);
+    ctx.rotate(lean);
+
+    const INK = '#0b1224';
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    const drawWeaponShape = (part, pri, acc, isBroken, ox, oy, swing) => {
+      ctx.save();
+      ctx.translate(ox, oy);
+      ctx.rotate(swing);
+      if (isBroken) {
+        ctx.fillStyle = '#334155';
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.roundRect(-5, -5, 11, 10, 3);
+        ctx.fill();
+        ctx.stroke();
+        ctx.strokeStyle = '#fb7185';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(-3, -3); ctx.lineTo(3, 3);
+        ctx.moveTo(3, -3); ctx.lineTo(-3, 3);
+        ctx.stroke();
+        ctx.restore();
+        return;
+      }
+
+      const act = (part && part.actionType) || 'melee';
+      const eff = (part && part.effect) || 'damage';
+
+      // Shoulder joint
+      ctx.fillStyle = pri;
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      if (eff === 'shield') {
+        // Compact riot shield
+        ctx.fillStyle = pri;
+        ctx.beginPath();
+        ctx.roundRect(1, -10, 11, 20, 4);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = acc;
+        ctx.fillRect(4, -5, 5, 10);
+      } else if (act === 'melee') {
+        // Punchy GBA energy blade / fist
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath();
+        ctx.roundRect(2, -4, 10, 8, 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = acc;
+        ctx.beginPath();
+        ctx.moveTo(11, -5);
+        ctx.lineTo(25, -1);
+        ctx.lineTo(11, 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        // Compact blaster / cannon barrel
+        ctx.fillStyle = pri;
+        ctx.beginPath();
+        ctx.roundRect(2, -5.5, 16, 11, 3);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(15, -3.5, 6, 7);
+        ctx.strokeRect(15, -3.5, 6, 7);
+        ctx.fillStyle = acc;
+        ctx.fillRect(6, -2.5, 6, 5);
+      }
+      ctx.restore();
+    };
+
+    // 1. Back Arm (Left Arm)
+    drawWeaponShape(lArm, lPri, lAcc, !!broken.lArm, -7, -2, -stride * 0.45 - 0.12);
+
+    // 2. Mini Legs / Drive
+    ctx.save();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.6;
+    if (driveType.includes('tank') || driveType.includes('tread')) {
+      ctx.fillStyle = broken.legs ? '#334155' : legPri;
+      ctx.beginPath();
+      ctx.roundRect(-16, 10, 32, 14, 7);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#1e293b';
+      for (let w = -10; w <= 10; w += 10) {
+        ctx.beginPath();
+        ctx.arc(w, 17, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (driveType.includes('hover') || driveType.includes('float')) {
+      // Hover thruster jet
+      if (!ko && !broken.legs) {
+        const flame = 6 + Math.sin(t * 28) * 3;
+        ctx.fillStyle = legAcc;
+        ctx.beginPath();
+        ctx.moveTo(-7, 19);
+        ctx.lineTo(0, 19 + flame);
+        ctx.lineTo(7, 19);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.fillStyle = broken.legs ? '#334155' : legPri;
+      ctx.beginPath();
+      ctx.moveTo(-13, 10);
+      ctx.lineTo(13, 10);
+      ctx.lineTo(9, 20);
+      ctx.lineTo(-9, 20);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      // Snappy bipedal GBA chibi legs
+      const legA = stride * 7;
+      const legB = -stride * 7;
+      const drawFoot = (fx, fy, shade) => {
+        ctx.fillStyle = broken.legs ? '#334155' : shade;
+        ctx.beginPath();
+        ctx.roundRect(fx - 5, fy - 7, 11, 13, 4);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = legAcc;
+        ctx.fillRect(fx - 3, fy + 2, 8, 3);
+      };
+      drawFoot(-5 + legB, 18 - Math.max(0, -stride * 4), '#334155');
+      drawFoot(5 + legA, 18 - Math.max(0, stride * 4), legPri);
+    }
+    ctx.restore();
+
+    // 3. Compact Chibi Armored Torso
+    ctx.fillStyle = '#1e293b';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.roundRect(-12, -9, 24, 21, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    // Chest plate + team trim
+    ctx.fillStyle = headPri;
+    ctx.beginPath();
+    ctx.roundRect(-10, -7, 20, 12, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    // Glowing X-Core center gem
+    ctx.fillStyle = teamColor;
+    ctx.beginPath();
+    ctx.arc(2, -1, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // 4. Expressive Oversized Chibi Head / Optic
+    ctx.save();
+    ctx.translate(0, -18);
+    ctx.fillStyle = broken.optic ? '#334155' : headPri;
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.roundRect(-13, -11, 26, 20, 7);
+    ctx.fill();
+    ctx.stroke();
+
+    // Helmet crest / fin
+    ctx.fillStyle = broken.optic ? '#475569' : headAcc;
+    ctx.beginPath();
+    ctx.moveTo(-4, -11);
+    ctx.lineTo(3, -18);
+    ctx.lineTo(9, -11);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Visor screen
+    ctx.fillStyle = '#091124';
+    ctx.beginPath();
+    ctx.roundRect(-3, -6, 15, 10, 3.5);
+    ctx.fill();
+    if (!ko && !broken.optic) {
+      ctx.fillStyle = headAcc;
+      ctx.beginPath();
+      ctx.roundRect(0, -3.5, 10, 4.5, 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(6, -3, 3, 2);
+    }
+    ctx.restore();
+
+    // 5. Front Arm (Right Arm)
+    drawWeaponShape(rArm, rPri, rAcc, !!broken.rArm, 8, -1, stride * 0.45 + 0.08);
+
+    // Shield bubble if active
+    if (opts.shield > 0 && !ko) {
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(0, -2, 28, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Overdrive golden aura pip
+    if (opts.overdriveReady && !ko) {
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.arc(0, -4, 31 + Math.sin(t * 10) * 2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Hit flash overlay
+    if (hitFlash > 0.08) {
+      ctx.fillStyle = 'rgba(255, 255, 255, ' + Math.min(0.85, hitFlash * 0.8) + ')';
+      ctx.beginPath();
+      ctx.arc(0, -4, 24, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
   window.XD_RENDER = {
     drawDroid,
+    drawMiniDroid,
     drawPortrait,
     drawPedestal,
     drawBodySilhouette,

@@ -14,7 +14,7 @@
 
   const { XPARTS_BY_ID: XPART_BY_ID, XMEMORIES: MEMORY_BY_ID, ARENAS, SET_SKILLS, XPARTS } = global.XD_DATA;
   const ELEMENT_ADV = { volt: 'viper', viper: 'phantom', phantom: 'bastion', bastion: 'volt' };
-  const { drawDroid, drawBodySilhouette, getAsset, getPartAsset } = global.XD_RENDER;
+  const { drawDroid, drawMiniDroid, drawBodySilhouette, getAsset, getPartAsset } = global.XD_RENDER;
   const AUDIO = global.XD_AUDIO;
 
   function computeActiveSet(partsMap) {
@@ -55,6 +55,7 @@
       this.cutin = null;
       this.gbaSeq = null;
       this.result = null;
+      this.finished = false;
       this.hitStop = 0;
       this.onFinish = null;
       this.xpUsed = { melee: 0, ranged: 0, support: 0 };
@@ -116,6 +117,37 @@
         }
       });
       this.el.btnContinue.addEventListener('click', () => this.closeBattle());
+
+      // Modern GBA 4-Way Command Pad Keyboard Shortcuts (W/A/D/S, Arrows, 1-4, Tab to cycle target)
+      window.addEventListener('keydown', (e) => {
+        if (!this.active || this.finished || this.result) return;
+        if (this.gbaSeq && (e.code === 'Space' || e.code === 'Enter')) {
+          e.preventDefault();
+          this.gbaSeq.fastForward = true;
+          return;
+        }
+        if (!this.pendingFighter) return;
+        if (e.code === 'Tab') {
+          e.preventDefault();
+          this.cycleTarget();
+          return;
+        }
+        let act = null;
+        if (e.code === 'KeyW' || e.code === 'ArrowUp' || e.code === 'Digit1') act = 'optic';
+        else if (e.code === 'KeyA' || e.code === 'ArrowLeft' || e.code === 'Digit2') act = 'lArm';
+        else if (e.code === 'KeyD' || e.code === 'ArrowRight' || e.code === 'Digit3') act = 'rArm';
+        else if (e.code === 'KeyS' || e.code === 'ArrowDown' || e.code === 'Digit4') {
+          const btn = this.el.cmdButtons.querySelector('[data-pos="bottom"]');
+          if (btn && !btn.disabled) act = btn.getAttribute('data-act');
+        }
+        if (act) {
+          const btn = this.el.cmdButtons.querySelector(`.cmd-btn[data-act="${act}"]`);
+          if (btn && !btn.disabled) {
+            e.preventDefault();
+            this.executePlayerAction(act);
+          }
+        }
+      });
     }
 
     start(opponent, onFinish) {
@@ -418,11 +450,7 @@
               }
             }
             if (f.progress >= 1) {
-              f.phase = 'aiming';
-              f.aimTimer = 0;
-              f.aimDur = 0.44;
-              AUDIO.playSfx('lockon');
-              this.triggerCallout('LOCK-ON!', f.team === 'player' ? '#38bdf8' : '#fb7185', 0.55);
+              this.beginAttackSequence(f);
               break;
             }
           } else if (f.phase === 'returning') {
@@ -553,9 +581,12 @@
 
       const isUlt = action.kind === 'overdrive';
       const isTackle = action.kind === 'tackle';
-      const slot = isTackle || isUlt ? 'rArm' : action.kind;
-      const partObj = !isUlt && !isTackle ? attacker.parts[slot] : null;
-      const def = partObj ? partObj.def : null;
+      const isGuard = action.kind === 'guard';
+      const slot = isTackle || isUlt || isGuard ? 'rArm' : action.kind;
+      const partObj = !isUlt && !isTackle && !isGuard ? attacker.parts[slot] : null;
+      const def = isGuard
+        ? { actionName: 'Aegis Guard', actionType: 'support', actionPower: 22, effect: 'shield', visual: { accent: '#38bdf8' } }
+        : (partObj ? partObj.def : null);
       const partId = !isTackle && attacker.partIds && attacker.partIds[slot] ? attacker.partIds[slot] : (attacker.partIds && attacker.partIds.rArm) || 'spark_rarm';
 
       if (slot === 'optic' && partObj && partObj.charges !== null && partObj.charges > 0) {
@@ -589,7 +620,7 @@
         ? (attacker.memory.color || '#38bdf8')
         : (paletteByCat[weaponCat] || (def && def.visual && def.visual.accent) || '#38bdf8');
 
-      const slotTitle = isUlt ? 'OVERDRIVE CORE' : isTackle ? 'CHASSIS' : (slot === 'optic' ? 'HEAD' : slot === 'lArm' ? 'LEFT ARM' : 'RIGHT ARM');
+      const slotTitle = isUlt ? 'OVERDRIVE' : isGuard ? 'GUARD' : isTackle ? 'CHASSIS' : (slot === 'optic' ? 'HEAD' : slot === 'lArm' ? 'L-ARM' : 'R-ARM');
 
       if (isUlt) {
         attacker.overdrive = 0;
@@ -633,14 +664,16 @@
         def,
         isUlt,
         isTackle,
+        isGuard,
         weaponCat,
         moveName,
         color: moveColor,
         outcome,
-        phase: 'deploy',
+        phase: 'wipeIn',
         timer: 0,
-        dur: 0.45,
+        dur: 0.11,
         lockPlayed: false,
+        firePlayed: false,
         impactApplied: false,
         breakPlayed: false,
         fastForward: false,
@@ -818,31 +851,35 @@
       const effDt = dt * (seq.fastForward ? 2.4 : 1.0);
       seq.timer += effDt;
 
-      if (seq.phase === 'deploy') {
+      if (seq.phase === 'wipeIn') {
         if (seq.timer >= seq.dur) {
-          seq.phase = 'aim';
+          seq.phase = 'attacker';
           seq.timer = 0;
-          seq.dur = 0.45;
-          if (!seq.lockPlayed) {
-            seq.lockPlayed = true;
-            AUDIO.playSfx('lockon');
-          }
+          seq.dur = 0.78;
         }
-      } else if (seq.phase === 'aim') {
+      } else if (seq.phase === 'attacker') {
+        if (!seq.lockPlayed && seq.timer >= 0.28) {
+          seq.lockPlayed = true;
+          AUDIO.playSfx('lockon');
+        }
+        if (!seq.firePlayed && seq.timer >= 0.48) {
+          seq.firePlayed = true;
+          if (seq.weaponCat === 'laser') AUDIO.playSfx('laser');
+          else if (seq.weaponCat === 'missile') AUDIO.playSfx('missile');
+          else if (seq.weaponCat === 'ballistic') AUDIO.playSfx('ranged');
+          else if (seq.weaponCat === 'support') AUDIO.playSfx('support');
+          else AUDIO.playSfx('melee');
+          this.camera.shake = seq.isUlt ? 14 : 8;
+        }
         if (seq.timer >= seq.dur) {
-          seq.phase = 'fire';
+          seq.phase = 'defender';
           seq.timer = 0;
-          seq.dur = 0.55;
+          seq.dur = seq.outcome.partBroken ? 1.05 : (seq.outcome.kind === 'support' || seq.outcome.evaded ? 0.65 : 0.84);
         }
-      } else if (seq.phase === 'fire') {
-        if (!seq.impactApplied && seq.timer >= 0.14) {
+      } else if (seq.phase === 'defender') {
+        if (!seq.impactApplied && seq.timer >= 0.16) {
           seq.impactApplied = true;
           this.applyGbaOutcome(seq);
-        }
-        if (seq.timer >= seq.dur) {
-          seq.phase = 'damage';
-          seq.timer = 0;
-          seq.dur = seq.outcome.partBroken ? 0.78 : (seq.outcome.kind === 'support' || seq.outcome.evaded ? 0.36 : 0.46);
           if (seq.outcome.partBroken && !seq.breakPlayed) {
             seq.breakPlayed = true;
             this.camera.shake = 22;
@@ -851,7 +888,12 @@
             this.triggerCallout('PART BROKEN!', '#fb7185', 0.85);
           }
         }
-      } else if (seq.phase === 'damage') {
+        if (seq.timer >= seq.dur) {
+          seq.phase = 'wipeOut';
+          seq.timer = 0;
+          seq.dur = 0.11;
+        }
+      } else if (seq.phase === 'wipeOut') {
         if (seq.timer >= seq.dur) {
           const f = seq.attacker;
           f.attackState = null;
@@ -883,8 +925,13 @@
     }
 
     finishBattle(victory) {
+      if (this.finished) return;
+      this.finished = true;
       this.active = false;
+      this.gbaSeq = null;
+      this.pendingFighter = null;
       this.result = { victory, firstWin: false };
+      this.renderCommandBar();
       AUDIO.playSfx(victory ? 'victory' : 'defeat');
 
       const st = this.game.state;
@@ -899,7 +946,9 @@
         if (opp.unlockSlot && st.unlockedSlots < opp.unlockSlot) {
           st.unlockedSlots = opp.unlockSlot;
         }
-        const xpLines = this.game.awardBattleXp ? this.game.awardBattleXp(this.xpUsed, 15) : [];
+        const rawXp = this.game.awardBattleXp ? this.game.awardBattleXp(this.xpUsed, 15) : [];
+        const xpLines = Array.isArray(rawXp) ? rawXp : (rawXp ? [String(rawXp)] : []);
+        this.game.save();
 
         this.el.resKicker.textContent = 'X-CLASH COMPLETE';
         this.el.resTitle.textContent = 'VICTORY!';
@@ -914,25 +963,30 @@
           picks.push(copy.splice(i, 1)[0]);
         }
 
-        this.el.dropSection.classList.remove('hidden');
-        this.el.btnContinue.classList.add('hidden');
-        this.el.dropChoices.innerHTML = picks.map((p) => `
-          <button class="drop-card" data-part="${p.id}" type="button">
-            <span class="rarity-tag rarity-${p.rarity.toLowerCase()}">${p.rarity}</span>
-            <strong>${p.name}</strong>
-            <small>${p.setName} · ${p.slot.toUpperCase()}</small>
-          </button>
-        `).join('');
-        this.el.dropChoices.querySelectorAll('.drop-card').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const pid = btn.getAttribute('data-part');
-            st.inventory.push(pid);
-            this.game.save();
-            AUDIO.playSfx('click');
-            this.el.dropSection.classList.add('hidden');
-            this.el.btnContinue.classList.remove('hidden');
+        if (picks.length > 0) {
+          this.el.dropSection.classList.remove('hidden');
+          this.el.btnContinue.classList.add('hidden');
+          this.el.dropChoices.innerHTML = picks.map((p) => `
+            <button class="drop-card" data-part="${p.id}" type="button">
+              <span class="rarity-badge rarity-${p.rarity}">${p.rarity}</span>
+              <strong>${p.name}</strong>
+              <small>${p.setName} · ${p.slot.toUpperCase()}</small>
+            </button>
+          `).join('');
+          this.el.dropChoices.querySelectorAll('.drop-card').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const pid = btn.getAttribute('data-part');
+              if (pid) st.inventory.push(pid);
+              this.game.save();
+              AUDIO.playSfx('click');
+              this.el.dropSection.classList.add('hidden');
+              this.el.btnContinue.classList.remove('hidden');
+            });
           });
-        });
+        } else {
+          this.el.dropSection.classList.add('hidden');
+          this.el.btnContinue.classList.remove('hidden');
+        }
       } else {
         const lossCr = Math.min(st.credits, Math.round(((opp.rewardCR || opp.rewardCr) || 80) * 0.2));
         st.credits = Math.max(0, st.credits - lossCr);
@@ -948,10 +1002,16 @@
     }
 
     closeBattle() {
+      this.active = false;
+      this.finished = false;
+      this.gbaSeq = null;
+      this.pendingFighter = null;
       this.el.resModal.classList.add('hidden');
       this.el.overlay.classList.add('hidden');
       AUDIO.startMusic('town');
-      if (this.onFinish) this.onFinish(this.result || { victory: false, firstWin: false });
+      const cb = this.onFinish;
+      this.onFinish = null;
+      if (cb) cb(this.result || { victory: false, firstWin: false });
     }
 
     buildStatusCards() {
@@ -960,22 +1020,33 @@
           const opticId = f.partIds && f.partIds.optic ? f.partIds.optic : 'spark_optic';
           return `
             <div class="b-card" data-id="${f.id}">
-              <img class="b-bust" src="assets/parts/${opticId}.webp" alt="" loading="eager">
+              <img class="b-bust" src="assets/parts/${opticId}.webp?v=8" alt="" loading="eager">
               <div class="b-card-main">
                 <div class="b-card-top">
                   <span class="b-name">${f.name}</span>
-                  <span class="b-hp" data-hp>0/0</span>
+                  <span class="b-phase-badge" data-phase>WAIT</span>
                 </div>
-                <div class="b-bars">
-                  <div class="b-bar hp"><span data-bar-hp style="width:100%"></span></div>
-                  <div class="b-bar atb"><span data-bar-atb style="width:0%"></span></div>
-                  <div class="b-bar od"><span data-bar-od style="width:0%"></span></div>
+                <div class="b-bars-mini">
+                  <div class="b-bar atb" title="ATB"><span data-bar-atb style="width:0%"></span></div>
+                  <div class="b-bar od" title="Overdrive"><span data-bar-od style="width:0%"></span></div>
                 </div>
-                <div class="b-integrity">
-                  <span class="part-chip ok" data-part="optic">HD <b>100%</b></span>
-                  <span class="part-chip ok" data-part="lArm">LA <b>100%</b></span>
-                  <span class="part-chip ok" data-part="rArm">RA <b>100%</b></span>
-                  <span class="part-chip ok" data-part="legs">LG <b>100%</b></span>
+                <div class="b-parts-grid">
+                  <div class="b-part-meter ok" data-part="optic">
+                    <div class="b-part-hdr"><span>HD</span><b data-p-val>0</b></div>
+                    <div class="b-part-track"><span class="b-part-fill" data-p-bar style="width:100%"></span></div>
+                  </div>
+                  <div class="b-part-meter ok" data-part="lArm">
+                    <div class="b-part-hdr"><span>LA</span><b data-p-val>0</b></div>
+                    <div class="b-part-track"><span class="b-part-fill" data-p-bar style="width:100%"></span></div>
+                  </div>
+                  <div class="b-part-meter ok" data-part="rArm">
+                    <div class="b-part-hdr"><span>RA</span><b data-p-val>0</b></div>
+                    <div class="b-part-track"><span class="b-part-fill" data-p-bar style="width:100%"></span></div>
+                  </div>
+                  <div class="b-part-meter ok" data-part="legs">
+                    <div class="b-part-hdr"><span>LG</span><b data-p-val>0</b></div>
+                    <div class="b-part-track"><span class="b-part-fill" data-p-bar style="width:100%"></span></div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -991,32 +1062,41 @@
         team.forEach((f) => {
           const card = container.querySelector(`.b-card[data-id="${f.id}"]`);
           if (!card) return;
-          const hp = this.getTotalHP(f);
-          const max = Math.max(1, this.getMaxHP(f));
-          const pct = Math.max(0, Math.min(100, Math.round((hp / max) * 100)));
+          const isReady = !!(this.pendingFighter && this.pendingFighter.id === f.id);
           card.classList.toggle('ko', !!f.ko);
           card.classList.toggle('selected', !!(isEnemy && f.id === this.selectedTargetId));
-          card.classList.toggle('ready-active', !!(this.pendingFighter && this.pendingFighter.id === f.id));
+          card.classList.toggle('ready-active', isReady);
 
-          const hpEl = card.querySelector('[data-hp]');
-          if (hpEl) hpEl.textContent = `${hp}/${max}`;
-          const barHp = card.querySelector('[data-bar-hp]');
-          if (barHp) barHp.style.width = pct + '%';
+          const phaseEl = card.querySelector('[data-phase]');
+          if (phaseEl) {
+            let pTxt = 'WAIT';
+            let pCls = 'wait';
+            if (f.ko) { pTxt = 'KO'; pCls = 'ko'; }
+            else if (isReady) { pTxt = 'READY'; pCls = 'ready'; }
+            else if (f.phase === 'charging' || f.phase === 'executing') { pTxt = 'RUN'; pCls = 'run'; }
+            else if (f.phase === 'returning') { pTxt = 'COOL'; pCls = 'cool'; }
+            phaseEl.textContent = pTxt;
+            phaseEl.className = 'b-phase-badge ph-' + pCls;
+          }
+
           const barAtb = card.querySelector('[data-bar-atb]');
           if (barAtb) barAtb.style.width = Math.min(100, Math.round(f.atb)) + '%';
           const barOd = card.querySelector('[data-bar-od]');
           if (barOd) barOd.style.width = Math.min(100, Math.round(f.overdrive)) + '%';
 
-          const labels = { optic: 'HD', lArm: 'LA', rArm: 'RA', legs: 'LG' };
           ['optic', 'lArm', 'rArm', 'legs'].forEach((k) => {
-            const chip = card.querySelector(`[data-part="${k}"]`);
-            if (!chip) return;
+            const meter = card.querySelector(`[data-part="${k}"]`);
+            if (!meter) return;
             const pt = f.parts[k];
-            const v = pt && pt.maxHp > 0 ? Math.max(0, Math.round((pt.hp / pt.maxHp) * 100)) : 0;
-            chip.className = 'part-chip ' + (v <= 0 ? 'broken' : v < 40 ? 'low' : 'ok');
-            const b = chip.querySelector('b');
-            if (b) b.textContent = v + '%';
-            else chip.innerHTML = `${labels[k]} <b>${v}%</b>`;
+            const cur = pt ? Math.max(0, Math.round(pt.hp)) : 0;
+            const max = pt && pt.maxHp > 0 ? pt.maxHp : 1;
+            const pct = Math.max(0, Math.min(100, Math.round((cur / max) * 100)));
+            const stCls = cur <= 0 ? 'broken' : pct < 40 ? 'low' : 'ok';
+            meter.className = 'b-part-meter ' + stCls;
+            const valEl = meter.querySelector('[data-p-val]');
+            if (valEl) valEl.textContent = cur <= 0 ? '×' : String(cur);
+            const fillEl = meter.querySelector('[data-p-bar]');
+            if (fillEl) fillEl.style.width = pct + '%';
           });
         });
       };
@@ -1028,87 +1108,122 @@
       this.updateStatusCards();
     }
 
+    cycleTarget() {
+      const alive = this.enemyTeam.filter((e) => !e.ko);
+      if (alive.length === 0) return;
+      const idx = alive.findIndex((e) => e.id === this.selectedTargetId);
+      const next = alive[(idx + 1) % alive.length];
+      this.selectedTargetId = next.id;
+      AUDIO.playSfx('click');
+      this.updateStatusCards();
+      this.renderCommandBar();
+    }
+
+    executePlayerAction(act) {
+      const fighter = this.pendingFighter;
+      if (!fighter || !act) return;
+      this.pendingFighter = null;
+      AUDIO.playSfx('click');
+      this.dispatchCharge(fighter, { kind: act, targetId: this.selectedTargetId });
+    }
+
     renderCommandBar() {
       const f = this.pendingFighter;
       if (!f) {
         this.el.cmdHeader.innerHTML = this.gbaSeq
-          ? `<span class="cmd-charging">⚡ ${this.gbaSeq.attacker.name}: ${this.gbaSeq.moveName} (Tap arena for 2x)</span>`
-          : '<span class="cmd-charging">Charging ATB gauges...</span>';
+          ? `<span class="cmd-charging">⚡ ${this.gbaSeq.attacker.name}: ${this.gbaSeq.moveName} (Tap / Space for 2x)</span>`
+          : '<span class="cmd-charging">Running ATB Timeline...</span>';
         this.el.cmdButtons.innerHTML = '';
         return;
       }
 
       const tgt = this.enemyTeam.find((e) => !e.ko && e.id === this.selectedTargetId) || this.enemyTeam.find((e) => !e.ko);
-      this.el.cmdHeader.innerHTML = `<span><b>${f.name}</b> READY</span><span class="cmd-target">🎯 ${tgt ? tgt.name : 'ENEMY'}</span>`;
+      this.el.cmdHeader.innerHTML = `<span><b>${f.name}</b> — SELECT PART</span><span class="cmd-target" id="cmdTargetBtn" title="Click or press Tab to switch target">🎯 ${tgt ? tgt.name : 'ENEMY'} <kbd>TAB</kbd></span>`;
+      const tBtn = document.getElementById('cmdTargetBtn');
+      if (tBtn) tBtn.addEventListener('click', () => this.cycleTarget());
 
-      const slotNames = { rArm: 'R-ARM', lArm: 'L-ARM', optic: 'HEAD' };
-      const btns = [];
-      let anyUsable = false;
-
-      ['rArm', 'lArm', 'optic'].forEach((slot) => {
+      const makePartBtn = (slot, pos, keyHint, slotLbl) => {
         const p = f.parts[slot];
-        if (!p || !p.def) return;
+        if (!p || !p.def) return '';
         const broken = p.hp <= 0;
         const noCharge = slot === 'optic' && p.charges !== null && p.charges <= 0;
         const disabled = broken || noCharge;
-        if (!disabled) anyUsable = true;
         const chargeTag = slot === 'optic' && p.charges !== null ? ` · ${p.charges}x` : '';
         const typeCls = (p.def.actionType || 'melee').toLowerCase();
+        const typeIcon = typeCls === 'melee' ? '⚔' : typeCls === 'support' ? '✦' : '◎';
         const pid = f.partIds[slot];
         const statusSub = broken
-          ? '<small class="cmd-broken-badge">PART BROKEN</small>'
+          ? '<small class="cmd-broken-badge">BROKEN</small>'
           : noCharge
-            ? '<small class="cmd-broken-badge">OUT OF AMMO</small>'
-            : `<small>${p.def.actionType.toUpperCase()} · PWR ${p.def.actionPower || p.def.power || 0}${chargeTag}</small>`;
-        btns.push(`
-          <button class="cmd-btn type-${typeCls}" data-act="${slot}" ${disabled ? 'disabled' : ''} type="button">
-            <img class="cmd-thumb" src="assets/parts/${pid}.webp" alt="">
+            ? '<small class="cmd-broken-badge">EMPTY</small>'
+            : `<small>${typeIcon} PWR ${p.def.actionPower || p.def.power || 0}${chargeTag}</small>`;
+        return `
+          <button class="cmd-btn cmd-pos-${pos} type-${typeCls}" data-act="${slot}" data-pos="${pos}" ${disabled ? 'disabled' : ''} type="button">
+            <span class="cmd-key-hint">${keyHint}</span>
+            <img class="cmd-thumb" src="assets/parts/${pid}.webp?v=8" alt="">
             <div class="cmd-info">
-              <span class="cmd-slot-tag">${slotNames[slot]}</span>
+              <span class="cmd-slot-tag">${slotLbl}</span>
               <strong>${p.def.actionName}</strong>
               ${statusSub}
             </div>
           </button>
-        `);
+        `;
+      };
+
+      const anyPartUsable = ['optic', 'lArm', 'rArm'].some((s) => {
+        const p = f.parts[s];
+        return p && p.def && p.hp > 0 && !(s === 'optic' && p.charges !== null && p.charges <= 0);
       });
 
+      let bottomBtn = '';
       if (f.overdrive >= 100) {
-        anyUsable = true;
-        btns.push(`
-          <button class="cmd-btn overdrive-btn" data-act="overdrive" type="button">
+        bottomBtn = `
+          <button class="cmd-btn cmd-pos-bottom overdrive-btn" data-act="overdrive" data-pos="bottom" type="button">
+            <span class="cmd-key-hint">S / ↓</span>
             <div class="cmd-od-icon">⚡</div>
             <div class="cmd-info">
-              <span class="cmd-slot-tag">SPECIAL</span>
+              <span class="cmd-slot-tag">OVERDRIVE 100%</span>
               <strong>${f.memory.ultName}</strong>
-              <small>OVERDRIVE 100%</small>
+              <small>SPECIAL CORE BURST</small>
             </div>
           </button>
-        `);
-      }
-
-      if (!anyUsable) {
-        btns.push(`
-          <button class="cmd-btn type-melee" data-act="tackle" type="button">
+        `;
+      } else if (!anyPartUsable) {
+        bottomBtn = `
+          <button class="cmd-btn cmd-pos-bottom type-melee" data-act="tackle" data-pos="bottom" type="button">
+            <span class="cmd-key-hint">S / ↓</span>
             <div class="cmd-od-icon">💥</div>
             <div class="cmd-info">
-              <span class="cmd-slot-tag">CHASSIS</span>
+              <span class="cmd-slot-tag">EMERGENCY</span>
               <strong>Scrap Tackle</strong>
-              <small>EMERGENCY MELEE · PWR 14</small>
+              <small>⚔ PWR 14</small>
             </div>
           </button>
-        `);
+        `;
+      } else {
+        bottomBtn = `
+          <button class="cmd-btn cmd-pos-bottom cmd-guard-btn" data-act="guard" data-pos="bottom" type="button">
+            <span class="cmd-key-hint">S / ↓</span>
+            <div class="cmd-od-icon">🛡</div>
+            <div class="cmd-info">
+              <span class="cmd-slot-tag">DEFEND · OD ${Math.round(f.overdrive)}%</span>
+              <strong>Aegis Guard</strong>
+              <small>✦ +SHIELD &amp; CHARGE</small>
+            </div>
+          </button>
+        `;
       }
 
-      this.el.cmdButtons.innerHTML = btns.join('');
+      this.el.cmdButtons.innerHTML =
+        makePartBtn('optic', 'top', 'W / ↑', 'HEAD') +
+        makePartBtn('lArm', 'left', 'A / ←', 'L-ARM') +
+        makePartBtn('rArm', 'right', 'D / →', 'R-ARM') +
+        bottomBtn;
+
       this.el.cmdButtons.querySelectorAll('.cmd-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
           if (btn.disabled) return;
-          const act = btn.getAttribute('data-act');
-          const fighter = this.pendingFighter;
-          if (!fighter) return;
-          this.pendingFighter = null;
-          AUDIO.playSfx('click');
-          this.dispatchCharge(fighter, { kind: act, targetId: this.selectedTargetId });
+          this.executePlayerAction(btn.getAttribute('data-act'));
         });
       });
     }
@@ -1206,160 +1321,98 @@
       }
       ctx.restore();
 
-      // 2. Glowing Tactical Floor Timeline Rails + Electric-Pulsing Center Action Line
+      // 2. Clean, Readable GBA Battle Court (Home Lines, Subtle Lane Guides, Center Action Line)
       const cx = W * 0.5;
-      const linePulse = 0.65 + 0.35 * Math.sin(this.time * 6.0);
-      const drawLaneRail = (f, laneIdx) => {
+      const linePulse = 0.68 + 0.32 * Math.sin(this.time * 5.2);
+
+      // Subtle sunlit court brighten wash for crisp mini-droid readability
+      ctx.save();
+      const courtWash = ctx.createLinearGradient(0, H * 0.28, 0, H * 0.96);
+      courtWash.addColorStop(0, 'rgba(248, 250, 252, 0.08)');
+      courtWash.addColorStop(1, 'rgba(15, 23, 42, 0.16)');
+      ctx.fillStyle = courtWash;
+      ctx.fillRect(0, H * 0.28, W, H * 0.68);
+
+      // Crisp Left & Right Home Start Lines
+      const leftHome = this.playerTeam[0] ? this.playerTeam[0].homeX : W * 0.16;
+      const rightHome = this.enemyTeam[0] ? this.enemyTeam[0].homeX : W * 0.84;
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([8, 6]);
+      ctx.beginPath();
+      ctx.moveTo(leftHome, H * 0.34);
+      ctx.lineTo(leftHome, H * 0.90);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(251, 113, 133, 0.55)';
+      ctx.beginPath();
+      ctx.moveTo(rightHome, H * 0.34);
+      ctx.lineTo(rightHome, H * 0.90);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Clean subtle lane tracks
+      const drawCleanLane = (f) => {
         const isPlayer = f.team === 'player';
         const railColor = isPlayer ? '#38bdf8' : '#fb7185';
-        const railColorSoft = isPlayer ? 'rgba(56, 189, 248, 0.28)' : 'rgba(251, 113, 133, 0.28)';
-        const startX = f.homeX;
-        const endX = isPlayer ? cx - 44 : cx + 44;
-        const ry = f.homeY + 46;
-        const isActive = f.phase === 'charging' || f.phase === 'aiming' || f.phase === 'executing' || f.id === this.selectedTargetId;
+        const endX = isPlayer ? cx - 34 : cx + 34;
+        const ry = f.homeY + 26;
+        const isActive = f.phase === 'charging' || f.id === this.selectedTargetId;
 
-        ctx.save();
-        // Perspective-angled rail base glow
-        ctx.strokeStyle = isActive ? hexToRgba(railColor, 0.65) : railColorSoft;
-        ctx.lineWidth = isActive ? 11 : 7;
+        ctx.strokeStyle = isActive ? hexToRgba(railColor, 0.45) : 'rgba(255,255,255,0.16)';
+        ctx.lineWidth = isActive ? 5 : 2.5;
         ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.moveTo(startX, ry);
+        ctx.moveTo(f.homeX, ry);
         ctx.lineTo(endX, ry);
         ctx.stroke();
 
-        // Crisp dark bevel track
-        ctx.strokeStyle = 'rgba(12, 22, 43, 0.65)';
-        ctx.lineWidth = 4.5;
-        ctx.beginPath();
-        ctx.moveTo(startX, ry);
-        ctx.lineTo(endX, ry);
-        ctx.stroke();
-
-        // Animated ATB / Charge energy fill along the rail
-        const fillPct = f.phase === 'idle' ? Math.min(1, f.atb / 100) * 0.35 : Math.max(0.35, f.progress);
-        const fillEndX = startX + (endX - startX) * fillPct;
+        const fillPct = f.phase === 'idle' ? Math.min(1, f.atb / 100) * 0.25 : Math.max(0.25, f.progress);
         ctx.strokeStyle = railColor;
-        ctx.lineWidth = 2.6;
+        ctx.lineWidth = 2.5;
         ctx.beginPath();
-        ctx.moveTo(startX, ry);
-        ctx.lineTo(fillEndX, ry);
+        ctx.moveTo(f.homeX, ry);
+        ctx.lineTo(f.homeX + (endX - f.homeX) * fillPct, ry);
         ctx.stroke();
-
-        // Glowing distance ticks along the rail
-        for (let tk = 1; tk <= 4; tk++) {
-          const tx = startX + (endX - startX) * (tk / 5);
-          ctx.strokeStyle = hexToRgba(railColor, isActive ? 0.85 : 0.45);
-          ctx.lineWidth = 1.6;
-          ctx.beginPath();
-          ctx.moveTo(tx, ry - 5);
-          ctx.lineTo(tx, ry + 5);
-          ctx.stroke();
-        }
-
-        // Holographic Lane Number Badge (L1 / L2 / L3)
-        const badgeX = isPlayer ? startX - 38 : startX + 38;
-        ctx.fillStyle = 'rgba(12, 22, 43, 0.78)';
-        ctx.strokeStyle = hexToRgba(railColor, 0.8);
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.roundRect(badgeX - 13, ry - 9, 26, 17, 4);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = railColor;
-        ctx.font = '800 9px system-ui';
-        ctx.textAlign = 'center';
-        ctx.fillText('L' + (laneIdx + 1), badgeX, ry + 3);
-
-        // Illuminated rotating ground spotlight ring under active / selected / charging droid
-        if (isActive && !f.ko) {
-          ctx.save();
-          ctx.translate(f.x, f.y + 46);
-          const spotGrad = ctx.createRadialGradient(0, 0, 6, 0, 0, 56);
-          spotGrad.addColorStop(0, hexToRgba(railColor, 0.34));
-          spotGrad.addColorStop(1, 'rgba(0,0,0,0)');
-          ctx.fillStyle = spotGrad;
-          ctx.beginPath();
-          ctx.ellipse(0, 0, 56, 17, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.strokeStyle = f.id === this.selectedTargetId ? '#facc15' : railColor;
-          ctx.lineWidth = 2.6;
-          ctx.setLineDash([10, 6]);
-          ctx.lineDashOffset = -this.time * 38;
-          ctx.beginPath();
-          ctx.ellipse(0, 0, 50, 15, 0, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.restore();
-        }
-        ctx.restore();
       };
+      this.playerTeam.forEach(drawCleanLane);
+      this.enemyTeam.forEach(drawCleanLane);
 
-      this.playerTeam.forEach((f, i) => drawLaneRail(f, i));
-      this.enemyTeam.forEach((f, i) => drawLaneRail(f, i));
-
-      // Animated Electric-Pulsing CENTER ACTION LINE
-      ctx.save();
-      const lg = ctx.createLinearGradient(cx, H * 0.24, cx, H * 0.96);
+      // Crisp Glowing CENTER ACTION LINE
+      const lg = ctx.createLinearGradient(cx, H * 0.28, cx, H * 0.94);
       lg.addColorStop(0, 'rgba(56, 189, 248, 0)');
-      lg.addColorStop(0.18, 'rgba(56, 189, 248, ' + (0.85 * linePulse) + ')');
+      lg.addColorStop(0.2, 'rgba(56, 189, 248, ' + (0.78 * linePulse) + ')');
       lg.addColorStop(0.5, 'rgba(250, 204, 21, ' + (0.95 * linePulse) + ')');
-      lg.addColorStop(0.84, 'rgba(56, 189, 248, ' + (0.92 * linePulse) + ')');
+      lg.addColorStop(0.8, 'rgba(56, 189, 248, ' + (0.85 * linePulse) + ')');
       lg.addColorStop(1, 'rgba(56, 189, 248, 0)');
       ctx.fillStyle = lg;
-      ctx.fillRect(cx - 5, H * 0.24, 10, H * 0.72);
-      ctx.fillStyle = 'rgba(255, 255, 255, ' + (0.92 * linePulse) + ')';
-      ctx.fillRect(cx - 1.5, H * 0.28, 3, H * 0.64);
-      // Center Clash Emblem diamond
-      const midY = H * 0.62;
-      ctx.translate(cx, midY);
-      ctx.rotate(Math.PI / 4);
-      ctx.fillStyle = 'rgba(12, 22, 43, 0.85)';
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 2.2;
-      ctx.fillRect(-10, -10, 20, 20);
-      ctx.strokeRect(-10, -10, 20, 20);
-      ctx.fillStyle = '#facc15';
-      ctx.fillRect(-4, -4, 8, 8);
+      ctx.fillRect(cx - 4, H * 0.28, 8, H * 0.66);
+      ctx.fillStyle = 'rgba(255,255,255,0.92)';
+      ctx.fillRect(cx - 1.2, H * 0.30, 2.4, H * 0.60);
       ctx.restore();
 
-      // 2b. Speed-Streak Afterimages trailing behind sprinting/returning droids
-      const fScale = Math.max(0.76, Math.min(1.28, Math.min(W / 440, H / 335)));
+      // 2b. Compact Mini-Droid Speed Afterimages
+      const miniScale = Math.max(0.95, Math.min(1.42, Math.min(W / 540, H / 300)));
       if (this.afterimages && this.afterimages.length > 0) {
         this.afterimages.forEach((a) => {
-          const alpha = Math.max(0, a.life / a.maxLife) * 0.34;
+          const alpha = Math.max(0, a.life / a.maxLife) * 0.28;
           ctx.save();
           ctx.globalAlpha = alpha;
-          ctx.filter = a.team === 'player' ? 'hue-rotate(10deg) saturate(1.8) brightness(1.3)' : 'hue-rotate(-20deg) saturate(1.8) brightness(1.2)';
-          drawDroid(ctx, a.x, a.y, fScale, a.partIds, {
+          drawMiniDroid(ctx, a.x, a.y, miniScale, a.partIds, {
             memoryId: a.memoryId,
             facing: a.facing,
             team: a.team,
             time: a.time,
-            animState: a.animState
+            running: a.animState === 'charge',
+            returning: a.animState === 'cooldown'
           });
           ctx.restore();
         });
       }
 
-      // 3. Draw Fighters with Full Articulated Skeletal Animations, Laser Sight & Target Flinch
+      // 3. Draw Compact Chibi Mini-Droids on the Clean Overview Run Field
       const drawOrder = [...this.allFighters].sort((a, b) => a.y - b.y);
       drawOrder.forEach((f) => {
-        if (f.ko) {
-          ctx.save();
-          ctx.globalAlpha = 0.32;
-          drawDroid(ctx, f.x, f.y, fScale * 0.92, f.partIds, {
-            memoryId: f.memoryId,
-            facing: f.team === 'player' ? 1 : -1,
-            team: f.team,
-            time: 0,
-            ko: true,
-            animState: 'ko',
-            broken: { optic: true, lArm: true, rArm: true, legs: true }
-          });
-          ctx.restore();
-          return;
-        }
-
         const broken = {
           optic: f.parts.optic.hp <= 0,
           lArm: f.parts.lArm.hp <= 0,
@@ -1367,89 +1420,76 @@
           legs: f.parts.legs.hp <= 0
         };
 
-        const attackAnim = f.attackState ? {
-          type: f.attackState.type,
-          phase: f.attackState.phase,
-          t: Math.min(1, f.attackState.timer / Math.max(0.01, f.attackState.dur)),
-          slot: f.attackState.slot
-        } : null;
-
-        // Resolve skeletal animState + live weapon aim angle & laser target
-        let animState = 'idle';
-        let aimSlot = 'rArm';
-        let aimAngle = -0.35;
-        let aimProgress = 0;
-        let laserTarget = null;
-
-        if (f.flinch > 0.12) {
-          animState = 'hit';
-        } else if (f.phase === 'charging') {
-          animState = 'charge';
-        } else if (f.phase === 'returning') {
-          animState = 'cooldown';
-        } else if (f.phase === 'aiming') {
-          animState = 'aim';
-          const act = f.pendingAction || { kind: 'rArm' };
-          aimSlot = (act.kind === 'lArm' || act.kind === 'rArm' || act.kind === 'optic') ? act.kind : 'rArm';
-          aimProgress = Math.min(1, f.aimTimer / Math.max(0.01, f.aimDur));
-          const foes = f.team === 'player' ? this.enemyTeam : this.playerTeam;
-          const tgt = foes.find((e) => !e.ko && e.id === act.targetId) || foes.find((e) => !e.ko);
-          if (tgt) {
-            const facing = f.team === 'player' ? 1 : -1;
-            const localDx = ((tgt.x - f.x) * facing) / fScale;
-            const localDy = (tgt.y - f.y) / fScale;
-            aimAngle = Math.max(-0.65, Math.min(0.45, Math.atan2(localDy, Math.max(40, localDx)) - 0.12));
-            laserTarget = { dx: localDx, dy: localDy - 6 };
-          }
-        } else if (f.phase === 'executing' && attackAnim) {
-          aimSlot = attackAnim.slot || 'rArm';
-          if (attackAnim.phase === 'windup') animState = 'aim';
-          else animState = attackAnim.type === 'melee' ? 'melee' : 'fire';
+        if (f.ko) {
+          ctx.save();
+          ctx.globalAlpha = 0.35;
+          drawMiniDroid(ctx, f.x, f.y, miniScale * 0.9, f.partIds, {
+            memoryId: f.memoryId,
+            facing: f.team === 'player' ? 1 : -1,
+            team: f.team,
+            time: 0,
+            ko: true,
+            broken: { optic: true, lArm: true, rArm: true, legs: true }
+          });
+          ctx.restore();
+          return;
         }
 
-        drawDroid(ctx, f.x, f.y, fScale, f.partIds, {
+        // Crisp golden target reticle on selected enemy
+        if (f.team === 'enemy' && f.id === this.selectedTargetId) {
+          ctx.save();
+          ctx.translate(f.x, f.y + 26 * miniScale);
+          ctx.strokeStyle = '#facc15';
+          ctx.lineWidth = 2.6;
+          ctx.setLineDash([7, 5]);
+          ctx.lineDashOffset = -this.time * 32;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 28 * miniScale, 9 * miniScale, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Ready indicator ring on active player droid
+        if (this.pendingFighter && this.pendingFighter.id === f.id) {
+          ctx.save();
+          ctx.translate(f.x, f.y + 26 * miniScale);
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = 2.8;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 28 * miniScale, 9 * miniScale, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        drawMiniDroid(ctx, f.x, f.y, miniScale, f.partIds, {
           memoryId: f.memoryId,
           facing: f.team === 'player' ? 1 : -1,
           team: f.team,
           time: this.time,
           phaseOffset: f.phaseOffset || 0,
-          animState,
-          aimSlot,
-          aimAngle,
-          aimProgress,
-          laserTarget,
           running: f.phase === 'charging',
           returning: f.phase === 'returning',
-          attackAnim,
           flinch: f.flinch,
           broken,
-          brokenParts: broken,
           shield: f.shield,
           hitFlash: f.hitFlash,
           overdriveReady: f.overdrive >= 100
         });
 
-        const hpPct = this.getTotalHP(f) / this.getMaxHP(f);
-        const pillY = f.y + Math.round(54 * fScale);
+        // Compact GBA mini HP bar pill above head
+        const hp = this.getTotalHP(f);
+        const max = Math.max(1, this.getMaxHP(f));
+        const pct = Math.max(0, Math.min(1, hp / max));
+        const barW = 46;
+        const bx = f.x - barW / 2;
+        const by = f.y - 44 * miniScale;
         ctx.save();
-        ctx.font = '800 10px system-ui';
-        const label = f.name;
-        const pillW = Math.max(100, Math.ceil(ctx.measureText(label).width) + 20);
-        const barW = pillW - 16;
-        ctx.fillStyle = 'rgba(12, 22, 43, 0.92)';
+        ctx.fillStyle = 'rgba(7, 15, 32, 0.82)';
         ctx.beginPath();
-        ctx.roundRect(f.x - pillW / 2, pillY, pillW, 23, 6);
+        ctx.roundRect(bx - 3, by - 2, barW + 6, 9, 4);
         ctx.fill();
-        ctx.strokeStyle = f.team === 'player' ? '#38bdf8' : '#fb7185';
-        ctx.lineWidth = 1.6;
-        ctx.stroke();
-        ctx.fillStyle = '#f8fafc';
-        ctx.textAlign = 'center';
-        ctx.fillText(label, f.x, pillY + 11.5);
-        ctx.fillStyle = 'rgba(255,255,255,0.16)';
-        ctx.fillRect(f.x - barW / 2, pillY + 15.5, barW, 4);
-        ctx.fillStyle = hpPct > 0.45 ? '#38bdf8' : hpPct > 0.2 ? '#f59e0b' : '#ef4444';
-        ctx.fillRect(f.x - barW / 2, pillY + 15.5, barW * hpPct, 4);
+        ctx.fillStyle = f.team === 'player' ? '#38bdf8' : '#fb7185';
+        ctx.fillRect(bx, by, barW * pct, 5);
         ctx.restore();
       });
 
@@ -1725,475 +1765,326 @@
       const dir = seq.attacker.team === 'player' ? 1 : -1;
       const accent = seq.color;
 
+      // ==================== WIPE IN / WIPE OUT (Crisp GBA Diagonal Cutover) ====================
+      if (seq.phase === 'wipeIn' || seq.phase === 'wipeOut') {
+        const p = seq.phase === 'wipeIn' ? t : 1 - t;
+        ctx.save();
+        ctx.fillStyle = '#050b18';
+        const bandW = W * 1.35 * p;
+        ctx.beginPath();
+        ctx.moveTo(-W * 0.2, 0);
+        ctx.lineTo(-W * 0.2 + bandW, 0);
+        ctx.lineTo(-W * 0.2 + bandW - H * 0.35, H);
+        ctx.lineTo(-W * 0.2 - H * 0.35, H);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 8;
+        ctx.beginPath();
+        ctx.moveTo(-W * 0.2 + bandW, 0);
+        ctx.lineTo(-W * 0.2 + bandW - H * 0.35, H);
+        ctx.stroke();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.restore();
+        return;
+      }
+
       ctx.save();
-      const shX = (Math.random() - 0.5) * this.camera.shake * 0.8;
-      const shY = (Math.random() - 0.5) * this.camera.shake * 0.8;
+      const shX = (Math.random() - 0.5) * this.camera.shake * 0.85;
+      const shY = (Math.random() - 0.5) * this.camera.shake * 0.85;
       ctx.translate(shX, shY);
 
       const bgColors = {
-        laser: ['#061938', '#0c4a6e'],
-        ballistic: ['#241108', '#7c2d12'],
-        missile: ['#29100a', '#9a3412'],
-        melee: ['#260918', '#881337'],
-        support: ['#05241b', '#065f46']
+        laser: ['#061938', '#0284c7'],
+        ballistic: ['#241108', '#c2410c'],
+        missile: ['#29100a', '#ea580c'],
+        melee: ['#260918', '#be123c'],
+        support: ['#05241b', '#059669']
       };
-      const [c1, c2] = bgColors[seq.weaponCat] || ['#091730', '#1e3a8a'];
+      const [c1, c2] = bgColors[seq.weaponCat] || ['#091730', '#1d4ed8'];
       const bg = ctx.createLinearGradient(0, 0, W, H);
       bg.addColorStop(0, c1);
       bg.addColorStop(1, c2);
       ctx.fillStyle = bg;
       ctx.fillRect(-20, -20, W + 40, H + 40);
 
-      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      ctx.fillStyle = 'rgba(255,255,255,0.07)';
       ctx.beginPath();
-      ctx.moveTo(0, H * 0.12);
+      ctx.moveTo(0, H * 0.14);
       ctx.lineTo(W, H * 0.02);
-      ctx.lineTo(W, H * 0.82);
-      ctx.lineTo(0, H * 0.94);
+      ctx.lineTo(W, H * 0.80);
+      ctx.lineTo(0, H * 0.92);
       ctx.closePath();
       ctx.fill();
 
-      this.drawSpeedlines(ctx, W, H, accent, dir, this.time, 32);
+      this.drawSpeedlines(ctx, W, H, accent, seq.phase === 'attacker' ? dir : -dir, this.time, 36);
 
       ctx.fillStyle = '#050b18';
       ctx.fillRect(-20, -20, W + 40, 34);
       ctx.fillRect(-20, H - 14, W + 40, 34);
 
-      const scaleBase = Math.max(1.15, Math.min(1.9, Math.min(W / 245, H / 215)));
+      const heroScale = Math.max(1.45, Math.min(2.35, Math.min(W / 215, H / 185)));
 
-      // ==================== PHASE 1: PART DEPLOY & CHARGE ====================
-      if (seq.phase === 'deploy') {
-        const slideIn = 1 - Math.pow(1 - Math.min(1, t * 2.5), 3);
-        const atkX = (dir === 1 ? W * 0.30 : W * 0.70) - dir * (1 - slideIn) * 110;
-        const atkY = H * 0.54;
+      // ==================== SHOT 1: HIGH-DETAIL ATTACKER CUTOVER ====================
+      if (seq.phase === 'attacker') {
+        const slideIn = 1 - Math.pow(1 - Math.min(1, t * 3.2), 3);
+        const firing = t >= 0.56;
+        const fireT = firing ? Math.min(1, (t - 0.56) / 0.44) : 0;
+        const recoil = firing ? -dir * Math.sin(fireT * Math.PI) * 26 : 0;
+        const lunge = firing && seq.weaponCat === 'melee' ? dir * Math.sin(fireT * Math.PI) * 70 : 0;
 
-        drawDroid(ctx, atkX, atkY, scaleBase * (1 + t * 0.08), seq.attacker.partIds, {
+        const atkX = (dir === 1 ? W * 0.36 : W * 0.64) - dir * (1 - slideIn) * 140 + recoil + lunge;
+        const atkY = H * 0.55;
+
+        const gg = ctx.createRadialGradient(atkX, atkY + 65, 10, atkX, atkY + 65, 150);
+        gg.addColorStop(0, hexToRgba(accent, 0.48));
+        gg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = gg;
+        ctx.beginPath();
+        ctx.ellipse(atkX, atkY + 65, 150, 36, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        const atkAnimState = firing ? (seq.weaponCat === 'melee' ? 'melee' : 'fire') : 'aim';
+        const atkBroken = {
+          optic: seq.attacker.parts.optic.hp <= 0,
+          lArm: seq.attacker.parts.lArm.hp <= 0,
+          rArm: seq.attacker.parts.rArm.hp <= 0,
+          legs: seq.attacker.parts.legs.hp <= 0
+        };
+
+        drawDroid(ctx, atkX, atkY, heroScale, seq.attacker.partIds, {
           memoryId: seq.attacker.memoryId,
           facing: dir,
+          team: seq.attacker.team,
           time: this.time,
-          attackAnim: { type: seq.weaponCat === 'melee' ? 'melee' : 'ranged', phase: 'windup', t, slot: seq.slot },
+          animState: atkAnimState,
+          aimSlot: seq.slot,
+          aimAngle: -0.14,
+          aimProgress: Math.min(1, t * 1.8),
+          broken: atkBroken,
+          brokenParts: atkBroken,
+          attackAnim: {
+            type: seq.weaponCat === 'melee' ? 'melee' : seq.weaponCat === 'support' ? 'support' : 'ranged',
+            phase: firing ? 'strike' : 'windup',
+            t: firing ? fireT : Math.min(1, t * 1.8),
+            slot: seq.slot
+          },
           overdriveReady: seq.isUlt
         });
 
-        const partX = dir === 1 ? W * 0.72 : W * 0.28;
-        const partY = H * 0.46;
-        const ringR = Math.min(W, H) * 0.22;
+        // Weapon Part HUD Ring + Lock-On Indicator
+        const hudX = dir === 1 ? W * 0.74 : W * 0.26;
+        const hudY = H * 0.47;
+        const ringR = Math.min(W, H) * 0.19;
 
         ctx.save();
-        ctx.translate(partX, partY);
-        const rg = ctx.createRadialGradient(0, 0, ringR * 0.15, 0, 0, ringR * 1.35);
-        rg.addColorStop(0, 'rgba(255,255,255,0.65)');
-        rg.addColorStop(0.45, accent);
-        rg.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.globalAlpha = 0.75;
-        ctx.fillStyle = rg;
-        ctx.beginPath();
-        ctx.arc(0, 0, ringR * 1.35, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.globalAlpha = 1;
-
-        ctx.save();
-        ctx.rotate(this.time * 4.5);
-        ctx.strokeStyle = '#ffffff';
+        ctx.translate(hudX, hudY);
+        ctx.strokeStyle = hexToRgba(accent, 0.85);
         ctx.lineWidth = 3.5;
-        ctx.setLineDash([18, 10]);
+        ctx.setLineDash([16, 10]);
+        ctx.rotate(this.time * 3.8);
         ctx.beginPath();
         ctx.arc(0, 0, ringR, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
 
-        ctx.save();
-        ctx.rotate(-this.time * 3.2);
-        ctx.strokeStyle = accent;
-        ctx.lineWidth = 5;
-        ctx.setLineDash([28, 16]);
-        ctx.beginPath();
-        ctx.arc(0, 0, ringR * 0.84, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-
         const pImg = getPartAsset(seq.partId);
-        const popScale = (0.7 + 0.35 * slideIn) * (1 + Math.sin(t * Math.PI * 3) * 0.05);
-        const sz = ringR * 1.48 * popScale;
-        if (pImg) {
-          ctx.drawImage(pImg, -sz / 2, -sz / 2, sz, sz);
+        if (pImg && !seq.isGuard) {
+          const sz = ringR * 1.42 * (0.85 + 0.15 * slideIn);
+          ctx.drawImage(pImg, hudX - sz / 2, hudY - sz / 2, sz, sz);
         }
-        for (let i = 0; i < 10; i++) {
-          const ang = (i / 10) * Math.PI * 2 + this.time * 3;
-          const dist = ringR * (1.35 - ((t + i * 0.1) % 1) * 1.1);
-          ctx.fillStyle = i % 2 === 0 ? '#ffffff' : '#fef08a';
-          ctx.beginPath();
-          ctx.arc(Math.cos(ang) * dist, Math.sin(ang) * dist, 3.5, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.restore();
 
-        this.drawGbaBanner(ctx, W, H, `${seq.moveName.toUpperCase()}!`, `${seq.attacker.name.toUpperCase()} // ${seq.slotTitle}`, accent, H * 0.82);
-      }
-
-      // ==================== PHASE 2: ANIME LOCK-ON TARGETING / AIMING ====================
-      else if (seq.phase === 'aim') {
-        const tgtX = W * 0.5;
-        const tgtY = H * 0.52;
-        const zoom = 1.05 + t * 0.18;
-
-        drawDroid(ctx, tgtX, tgtY, scaleBase * zoom, seq.target.partIds, {
-          memoryId: seq.target.memoryId,
-          facing: seq.target.team === 'player' ? 1 : -1,
-          time: this.time,
-          brokenParts: {
-            optic: seq.target.parts.optic.hp <= 0,
-            lArm: seq.target.parts.lArm.hp <= 0,
-            rArm: seq.target.parts.rArm.hp <= 0,
-            legs: seq.target.parts.legs.hp <= 0
-          }
-        });
-
-        const zoneOffsets = {
-          optic: { x: 0, y: -38 * scaleBase, label: 'HEAD' },
-          lArm: { x: -28 * scaleBase, y: -4 * scaleBase, label: 'LEFT ARM' },
-          rArm: { x: 28 * scaleBase, y: -4 * scaleBase, label: 'RIGHT ARM' },
-          legs: { x: 0, y: 30 * scaleBase, label: 'LEGS' }
-        };
-        const zOff = zoneOffsets[seq.outcome.hitSlot] || zoneOffsets.optic;
-        const lockT = Math.min(1, t / 0.72);
-        const ease = 1 - Math.pow(1 - lockT, 3);
-        const startX = tgtX + (dir === 1 ? -110 : 110);
-        const startY = tgtY - 70;
-        const cx = startX + (tgtX + zOff.x - startX) * ease;
-        const cy = startY + (tgtY + zOff.y - startY) * ease;
-        const locked = t >= 0.72;
-        const retColor = seq.weaponCat === 'support' ? '#10b981' : (locked ? '#f43f5e' : '#38bdf8');
-        const radius = (78 - 44 * ease) * (locked ? (1 + Math.sin((t - 0.72) * 36) * 0.08) : 1);
-
-        ctx.save();
-        ctx.translate(cx, cy);
-        ctx.strokeStyle = locked ? 'rgba(244, 63, 94, 0.45)' : 'rgba(56, 189, 248, 0.35)';
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.moveTo(-W, 0); ctx.lineTo(-radius - 8, 0);
-        ctx.moveTo(radius + 8, 0); ctx.lineTo(W, 0);
-        ctx.moveTo(0, -H); ctx.lineTo(0, -radius - 8);
-        ctx.moveTo(0, radius + 8); ctx.lineTo(0, H);
-        ctx.stroke();
-
-        ctx.save();
-        ctx.rotate((1 - ease) * 3.8 + this.time * 2.5);
-        ctx.strokeStyle = retColor;
-        ctx.lineWidth = locked ? 4 : 3;
-        ctx.setLineDash([14, 8]);
-        ctx.beginPath();
-        ctx.arc(0, 0, radius, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(0, 0, radius * 0.62, 0, Math.PI * 2);
-        ctx.stroke();
-
-        const b = radius * 0.92;
-        const bl = 13;
-        ctx.strokeStyle = locked ? '#fef08a' : retColor;
-        ctx.lineWidth = 3.5;
-        [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([sx, sy]) => {
-          ctx.beginPath();
-          ctx.moveTo(sx * b, sy * (b - bl));
-          ctx.lineTo(sx * b, sy * b);
-          ctx.lineTo(sx * (b - bl), sy * b);
-          ctx.stroke();
-        });
-
-        ctx.fillStyle = locked ? '#fef08a' : retColor;
-        ctx.beginPath();
-        ctx.arc(0, 0, locked ? 5.5 : 3.5, 0, Math.PI * 2);
-        ctx.fill();
-
-        if (locked && t < 0.88) {
-          ctx.globalAlpha = 1 - (t - 0.72) / 0.16;
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 5;
-          ctx.beginPath();
-          ctx.arc(0, 0, radius + (t - 0.72) * 260, 0, Math.PI * 2);
-          ctx.stroke();
-        }
-        ctx.restore();
-
-        const badgeTxt = seq.weaponCat === 'support'
-          ? `TARGET: ${seq.target.name.toUpperCase()}`
-          : (locked ? `LOCKED ON: ${zOff.label}!` : `AIMING // ${zOff.label}...`);
-        this.drawGbaBanner(ctx, W, H, badgeTxt, `TARGET: ${seq.target.name.toUpperCase()}`, retColor, H * 0.85);
-      }
-
-      // ==================== PHASE 3: WEAPON FIRE / STRIKE IMPACT ====================
-      else if (seq.phase === 'fire') {
-        const tgtX = W * 0.54;
-        const tgtY = H * 0.50;
-        const out = seq.outcome;
-        const hitMoment = t >= 0.18;
-        const flinchAmt = hitMoment && !out.evaded && out.kind === 'damage' ? Math.sin(Math.min(1, (t - 0.18) / 0.4) * Math.PI) : 0;
-        const evadeShift = out.evaded && hitMoment ? Math.sin(Math.min(1, (t - 0.18) / 0.5) * Math.PI) * 75 * dir : 0;
-
-        drawDroid(ctx, tgtX + evadeShift, tgtY, scaleBase * 1.15, seq.target.partIds, {
-          memoryId: seq.target.memoryId,
-          facing: seq.target.team === 'player' ? 1 : -1,
-          time: this.time,
-          flinch: flinchAmt,
-          hitFlash: hitMoment && !out.evaded && out.kind === 'damage' && t < 0.42 ? 1 - (t - 0.18) / 0.24 : 0,
-          shield: seq.target.shield
-        });
-
-        const srcX = dir === 1 ? -20 : W + 20;
-        const srcY = H * 0.46;
-
-        if (seq.weaponCat === 'laser') {
-          const beamW = (seq.isUlt ? 52 : 34) * Math.sin(Math.min(1, t * 1.35) * Math.PI);
+        if (firing) {
+          const srcX = atkX + dir * 72;
+          const srcY = atkY - 12;
+          const edgeX = dir === 1 ? W + 30 : -30;
           ctx.save();
-          ctx.strokeStyle = accent;
-          ctx.lineWidth = Math.max(4, beamW * 1.5);
-          ctx.lineCap = 'round';
-          ctx.beginPath();
-          ctx.moveTo(srcX, srcY);
-          ctx.lineTo(tgtX + dir * 240, tgtY - 6);
-          ctx.stroke();
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = Math.max(2, beamW * 0.58);
-          ctx.stroke();
-          for (let i = 0; i < 4; i++) {
-            const rp = (t * 2.5 + i * 0.25) % 1;
-            const rx = srcX + (tgtX - srcX) * rp;
-            ctx.strokeStyle = '#fef08a';
-            ctx.lineWidth = 2.5;
-            ctx.beginPath();
-            ctx.ellipse(rx, srcY + (tgtY - srcY) * rp, 10, Math.max(12, beamW * 0.75), 0, 0, Math.PI * 2);
-            ctx.stroke();
-          }
-          ctx.restore();
-        } else if (seq.weaponCat === 'ballistic') {
-          ctx.save();
-          for (let i = 0; i < 7; i++) {
-            const bt = Math.max(0, Math.min(1, (t - i * 0.06) * 3.2));
-            if (bt <= 0 || bt >= 1) continue;
-            const yOff = (i - 3) * 16;
-            const bx = srcX + (tgtX - srcX) * bt;
-            const by = srcY + yOff + (tgtY - srcY) * bt;
-            ctx.strokeStyle = '#fb923c';
-            ctx.lineWidth = 9;
-            ctx.lineCap = 'round';
-            ctx.beginPath();
-            ctx.moveTo(bx - dir * 58, by);
-            ctx.lineTo(bx, by);
-            ctx.stroke();
-            ctx.strokeStyle = '#ffffff';
-            ctx.lineWidth = 3.5;
-            ctx.stroke();
-          }
-          if (hitMoment && !out.evaded) {
-            for (let s = 0; s < 14; s++) {
-              const ang = (s / 14) * Math.PI * 2 + t * 5;
-              const dist = 18 + (t - 0.18) * 170;
-              ctx.fillStyle = s % 2 === 0 ? '#fef08a' : '#f97316';
-              ctx.beginPath();
-              ctx.arc(tgtX + Math.cos(ang) * dist, tgtY + Math.sin(ang) * dist, 5, 0, Math.PI * 2);
-              ctx.fill();
-            }
-          }
-          ctx.restore();
-        } else if (seq.weaponCat === 'missile') {
-          ctx.save();
-          for (let m = 0; m < 4; m++) {
-            const mt = Math.max(0, Math.min(1, (t - m * 0.07) * 2.1));
-            const curve = (m % 2 === 0 ? -1 : 1) * (45 + m * 18);
-            const mx = srcX + (tgtX - srcX) * mt;
-            const my = srcY + (tgtY - srcY) * mt + Math.sin(mt * Math.PI) * curve;
-            ctx.strokeStyle = 'rgba(255,255,255,0.72)';
-            ctx.lineWidth = 7;
+          if (seq.weaponCat === 'laser' || seq.isUlt) {
+            const bw = (seq.isUlt ? 54 : 34) * (1 - fireT * 0.35);
+            ctx.strokeStyle = accent;
+            ctx.lineWidth = bw;
             ctx.lineCap = 'round';
             ctx.beginPath();
             ctx.moveTo(srcX, srcY);
-            ctx.quadraticCurveTo((srcX + tgtX) * 0.5, srcY + curve * 1.4, mx, my);
+            ctx.lineTo(srcX + (edgeX - srcX) * Math.min(1, fireT * 2.2), srcY);
             ctx.stroke();
-            if (mt < 0.92) {
-              ctx.fillStyle = '#f97316';
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = bw * 0.42;
+            ctx.stroke();
+          } else if (seq.weaponCat === 'melee') {
+            ctx.translate(srcX + dir * 24, srcY);
+            ctx.scale(dir, 1);
+            ctx.strokeStyle = accent;
+            ctx.lineWidth = 22 * (1 - fireT * 0.4);
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.arc(-20, 0, 110, -1.1, -1.1 + 2.2 * Math.min(1, fireT * 1.8));
+            ctx.stroke();
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 9 * (1 - fireT * 0.4);
+            ctx.stroke();
+          } else if (seq.weaponCat === 'support') {
+            const rr = 30 + fireT * 130;
+            ctx.strokeStyle = accent;
+            ctx.lineWidth = 8 * (1 - fireT * 0.6);
+            ctx.beginPath();
+            ctx.arc(atkX, atkY - 10, rr, 0, Math.PI * 2);
+            ctx.stroke();
+          } else {
+            for (let k = 0; k < 4; k++) {
+              const kt = Math.max(0, Math.min(1, (fireT - k * 0.08) * 2.1));
+              const bx = srcX + (edgeX - srcX) * kt;
+              const by = srcY + (k - 1.5) * 18;
+              ctx.strokeStyle = '#fb923c';
+              ctx.lineWidth = 10;
+              ctx.lineCap = 'round';
               ctx.beginPath();
-              ctx.arc(mx, my, 8, 0, Math.PI * 2);
-              ctx.fill();
-              ctx.fillStyle = '#ffffff';
-              ctx.beginPath();
-              ctx.arc(mx, my, 4, 0, Math.PI * 2);
-              ctx.fill();
-            } else {
-              const blastR = 24 + (t - 0.18) * 95;
-              const bx = tgtX + (m - 1.5) * 26;
-              const by = tgtY + (m % 2 === 0 ? -18 : 16);
-              const eg = ctx.createRadialGradient(bx, by, 4, bx, by, blastR);
-              eg.addColorStop(0, '#ffffff');
-              eg.addColorStop(0.35, '#fef08a');
-              eg.addColorStop(0.7, '#f97316');
-              eg.addColorStop(1, 'rgba(239,68,68,0)');
-              ctx.fillStyle = eg;
-              ctx.beginPath();
-              ctx.arc(bx, by, blastR, 0, Math.PI * 2);
-              ctx.fill();
+              ctx.moveTo(bx - dir * 68, by);
+              ctx.lineTo(bx, by);
+              ctx.stroke();
+              ctx.strokeStyle = '#ffffff';
+              ctx.lineWidth = 4;
+              ctx.stroke();
             }
           }
           ctx.restore();
-        } else if (seq.weaponCat === 'melee') {
-          ctx.save();
-          const slashP = Math.min(1, t * 2.4);
-          ctx.translate(tgtX, tgtY);
-          ctx.rotate(dir * -0.55);
-          ctx.strokeStyle = accent;
-          ctx.lineWidth = 22 * (1 - t * 0.5);
-          ctx.lineCap = 'round';
-          ctx.beginPath();
-          ctx.moveTo(-140, -90);
-          ctx.lineTo(-140 + 280 * slashP, -90 + 180 * slashP);
-          ctx.stroke();
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 9 * (1 - t * 0.5);
-          ctx.stroke();
-          if (t > 0.22) {
-            const sp2 = Math.min(1, (t - 0.22) * 3.2);
-            ctx.rotate(1.1);
-            ctx.strokeStyle = '#fef08a';
-            ctx.lineWidth = 14 * (1 - t * 0.45);
-            ctx.beginPath();
-            ctx.moveTo(-120, -60);
-            ctx.lineTo(-120 + 240 * sp2, -60 + 120 * sp2);
-            ctx.stroke();
-          }
-          ctx.restore();
-        } else {
-          ctx.save();
-          for (let r = 0; r < 3; r++) {
-            const rp = (t + r * 0.28) % 1;
-            ctx.globalAlpha = 1 - rp;
-            ctx.strokeStyle = '#34d399';
-            ctx.lineWidth = 5;
-            ctx.beginPath();
-            ctx.arc(tgtX, tgtY, 34 + rp * 110, 0, Math.PI * 2);
-            ctx.stroke();
-          }
-          ctx.restore();
         }
 
-        if (t > 0.16 && t < 0.28 && !out.evaded) {
-          ctx.fillStyle = `rgba(255,255,255,${0.55 * (1 - (t - 0.16) / 0.12)})`;
+        this.drawGbaBanner(ctx, W, H, seq.moveName.toUpperCase(), `${seq.attacker.name.toUpperCase()} // ${seq.slotTitle}`, accent, H * 0.87);
+      }
+
+      // ==================== SHOT 2: HIGH-DETAIL DEFENDER IMPACT & PART-BREAK ====================
+      else if (seq.phase === 'defender') {
+        const out = seq.outcome;
+        const tgtDir = seq.target.team === 'player' ? 1 : -1;
+        const hitMoment = t >= 0.16;
+        const hitT = hitMoment ? Math.min(1, (t - 0.16) / 0.84) : 0;
+        const dodgeOff = out.evaded && hitMoment ? -dir * Math.sin(hitT * Math.PI) * 95 : 0;
+        const flinchOff = !out.evaded && out.kind === 'damage' && hitMoment ? dir * Math.sin(Math.min(1, hitT * 2.6) * Math.PI) * 32 : 0;
+
+        const defX = W * 0.50 + dodgeOff + flinchOff;
+        const defY = H * 0.48;
+
+        if (t < 0.09) {
+          ctx.fillStyle = 'rgba(255,255,255,' + ((1 - t / 0.09) * 0.72) + ')';
           ctx.fillRect(-20, -20, W + 40, H + 40);
         }
 
-        if (hitMoment) {
-          const dp = Math.min(1, (t - 0.18) / 0.22);
-          const bounce = 0.65 + Math.sin(dp * Math.PI * 0.65) * 0.55;
-          let txt = '';
-          let txtColor = '#ffffff';
-          if (out.kind === 'support') {
-            txt = out.effect === 'shield' ? `+${out.amt} SHIELD!` : out.effect === 'heal' ? `+${out.amt} REPAIR!` : out.effect === 'scan' ? 'SCANNED!' : 'ATB JAMMED!';
-            txtColor = '#6ee7b7';
-          } else if (out.evaded) {
-            txt = 'EVADED!';
-            txtColor = '#e2e8f0';
-          } else {
-            txt = out.isCrit ? `CRITICAL! -${out.dmg}` : `-${out.dmg}`;
-            txtColor = out.isCrit ? '#fde047' : (out.elemMult > 1 ? '#fbbf24' : '#ffffff');
-          }
+        const defBroken = {
+          optic: seq.target.parts.optic.hp <= 0,
+          lArm: seq.target.parts.lArm.hp <= 0,
+          rArm: seq.target.parts.rArm.hp <= 0,
+          legs: seq.target.parts.legs.hp <= 0
+        };
+
+        drawDroid(ctx, defX, defY, heroScale * 1.04, seq.target.partIds, {
+          memoryId: seq.target.memoryId,
+          facing: tgtDir,
+          team: seq.target.team,
+          time: this.time,
+          animState: !out.evaded && out.kind === 'damage' && hitMoment ? 'hit' : 'idle',
+          flinch: !out.evaded && out.kind === 'damage' && hitMoment ? Math.max(0, 1 - hitT * 1.4) : 0,
+          hitFlash: !out.evaded && out.kind === 'damage' && hitMoment && hitT < 0.35 ? 1 - hitT / 0.35 : 0,
+          broken: defBroken,
+          brokenParts: defBroken,
+          shield: seq.target.shield
+        });
+
+        if (hitMoment && out.kind === 'damage' && !out.evaded) {
           ctx.save();
-          ctx.translate(tgtX, tgtY - 78);
-          ctx.scale(bounce, bounce);
-          ctx.font = `italic 900 ${out.isCrit ? 34 : 40}px system-ui`;
-          ctx.textAlign = 'center';
-          ctx.lineWidth = 8;
-          ctx.lineJoin = 'round';
-          ctx.strokeStyle = '#090d1a';
-          ctx.strokeText(txt, 0, 0);
-          ctx.fillStyle = txtColor;
-          ctx.fillText(txt, 0, 0);
+          if (seq.weaponCat === 'melee') {
+            const sp = Math.min(1, hitT * 2.5);
+            ctx.translate(defX, defY - 12);
+            ctx.rotate(dir * -0.55);
+            ctx.strokeStyle = accent;
+            ctx.lineWidth = 22 * (1 - hitT * 0.55);
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(-140, -85);
+            ctx.lineTo(-140 + 280 * sp, -85 + 170 * sp);
+            ctx.stroke();
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 9 * (1 - hitT * 0.55);
+            ctx.stroke();
+          } else {
+            const blastR = 26 + hitT * 125;
+            const eg = ctx.createRadialGradient(defX, defY - 12, 4, defX, defY - 12, blastR);
+            eg.addColorStop(0, '#ffffff');
+            eg.addColorStop(0.35, '#fef08a');
+            eg.addColorStop(0.7, accent);
+            eg.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.globalAlpha = Math.max(0, 1 - hitT * 0.9);
+            ctx.fillStyle = eg;
+            ctx.beginPath();
+            ctx.arc(defX, defY - 12, blastR, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          for (let s = 0; s < 14; s++) {
+            const ang = (s / 14) * Math.PI * 2 + hitT * 2.5;
+            const dist = 22 + hitT * 165;
+            ctx.globalAlpha = Math.max(0, 1 - hitT);
+            ctx.fillStyle = s % 2 === 0 ? '#fef08a' : accent;
+            ctx.beginPath();
+            ctx.arc(defX + Math.cos(ang) * dist, defY - 12 + Math.sin(ang) * dist, 5.5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        } else if (hitMoment && out.kind === 'support') {
+          ctx.save();
+          ctx.strokeStyle = accent;
+          ctx.lineWidth = 8 * (1 - hitT * 0.6);
+          ctx.beginPath();
+          ctx.arc(defX, defY - 8, 42 + hitT * 90, 0, Math.PI * 2);
+          ctx.stroke();
           ctx.restore();
         }
 
-        this.drawPartArmorStrip(ctx, W, H, seq, hitMoment ? Math.min(1, (t - 0.18) / 0.4) : 0);
-      }
-
-      // ==================== PHASE 4: PART ARMOR DRAIN & EXPLOSIVE PART-BREAK ====================
-      else if (seq.phase === 'damage') {
-        const tgtX = W * 0.5;
-        const tgtY = H * 0.45;
-        const out = seq.outcome;
-        const broken = out.partBroken;
-
-        drawDroid(ctx, tgtX, tgtY, scaleBase * (broken ? 1.22 : 1.1), seq.target.partIds, {
-          memoryId: seq.target.memoryId,
-          facing: seq.target.team === 'player' ? 1 : -1,
-          time: this.time,
-          flinch: broken ? Math.max(0, 1 - t * 1.4) : 0,
-          hitFlash: broken && t < 0.25 ? 1 - t * 4 : 0,
-          brokenParts: {
-            optic: seq.target.parts.optic.hp <= 0,
-            lArm: seq.target.parts.lArm.hp <= 0,
-            rArm: seq.target.parts.rArm.hp <= 0,
-            legs: seq.target.parts.legs.hp <= 0
-          }
-        });
-
-        if (broken) {
-          ctx.save();
-          ctx.globalAlpha = Math.max(0, 1 - t * 1.3);
-          ctx.strokeStyle = '#fb7185';
-          ctx.lineWidth = 10 * (1 - t);
-          ctx.beginPath();
-          ctx.arc(tgtX, tgtY - 6, 20 + t * 210, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.strokeStyle = '#fef08a';
-          ctx.lineWidth = 4 * (1 - t);
-          ctx.beginPath();
-          ctx.arc(tgtX, tgtY - 6, 12 + t * 155, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.restore();
-
+        if (out.partBroken && hitMoment) {
           ctx.save();
           seq.shards.forEach((sh) => {
-            const sx = tgtX + sh.vx * t;
-            const sy = tgtY - 8 + sh.vy * t + 260 * t * t;
+            const sx = defX + sh.vx * hitT * 0.85;
+            const sy = defY - 10 + sh.vy * hitT * 0.85 + 220 * hitT * hitT;
             ctx.save();
             ctx.translate(sx, sy);
-            ctx.rotate(sh.rot + sh.vrot * t);
-            ctx.globalAlpha = Math.max(0, 1 - t * 0.9);
+            ctx.rotate(sh.rot + sh.vrot * hitT);
+            ctx.globalAlpha = Math.max(0, 1 - hitT * 0.95);
             ctx.fillStyle = sh.color;
-            ctx.strokeStyle = '#090d1a';
+            ctx.strokeStyle = '#0b1224';
             ctx.lineWidth = 2;
             ctx.beginPath();
-            ctx.moveTo(-sh.size, -sh.size * 0.5);
-            ctx.lineTo(sh.size, 0);
-            ctx.lineTo(-sh.size * 0.3, sh.size * 0.7);
+            ctx.moveTo(-sh.size * 0.6, -sh.size * 0.4);
+            ctx.lineTo(sh.size * 0.7, -sh.size * 0.1);
+            ctx.lineTo(0, sh.size * 0.6);
             ctx.closePath();
             ctx.fill();
             ctx.stroke();
             ctx.restore();
           });
           ctx.restore();
-
-          const partName = out.hitSlot === 'optic' ? 'HEAD' : out.hitSlot === 'lArm' ? 'LEFT ARM' : out.hitSlot === 'rArm' ? 'RIGHT ARM' : 'LEGS';
-          this.drawGbaBanner(ctx, W, H, `${partName} DESTROYED!`, `PART BREAK // ${seq.target.name.toUpperCase()}`, '#f43f5e', H * 0.71);
         }
 
-        this.drawPartArmorStrip(ctx, W, H, seq, 1);
-      }
+        if (hitMoment) {
+          const hitLbl = out.hitSlot === 'optic' ? 'HEAD' : out.hitSlot === 'lArm' ? 'LEFT ARM' : out.hitSlot === 'rArm' ? 'RIGHT ARM' : 'LEGS';
+          if (out.kind === 'support') {
+            this.drawGbaBanner(ctx, W, H, out.effect === 'shield' ? `+${out.amt} SHIELD` : out.effect === 'heal' ? `+${out.amt} REPAIR` : seq.moveName.toUpperCase(), seq.target.name.toUpperCase(), '#10b981', H * 0.16);
+          } else if (out.evaded) {
+            this.drawGbaBanner(ctx, W, H, 'EVADED!', `${seq.target.name.toUpperCase()} DODGED`, '#e2e8f0', H * 0.16);
+          } else if (out.partBroken) {
+            this.drawGbaBanner(ctx, W, H, `${hitLbl} DESTROYED!`, `-${out.dmg} DMG · PART BREAK`, '#fb7185', H * 0.16);
+          } else {
+            this.drawGbaBanner(ctx, W, H, `-${out.dmg} DMG${out.isCrit ? ' CRIT!' : ''}`, `${seq.target.name.toUpperCase()} // ${hitLbl}`, out.isCrit ? '#facc15' : accent, H * 0.16);
+          }
+        }
 
-      if (seq.fastForward) {
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-        ctx.beginPath();
-        ctx.roundRect(W - 62, 18, 52, 22, 11);
-        ctx.fill();
-        ctx.fillStyle = '#fef08a';
-        ctx.font = '900 11px system-ui';
-        ctx.textAlign = 'center';
-        ctx.fillText('⏩ 2x', W - 36, 33);
+        const drainP = hitMoment ? Math.min(1, hitT * 1.65) : 0;
+        this.drawPartArmorStrip(ctx, W, H, seq, drainP);
       }
 
       ctx.restore();
     }
+
   }
 
   global.XD_BATTLE = { XClashEngine, computeActiveSet };

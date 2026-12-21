@@ -2725,3 +2725,186 @@ html, body, #app {
     display: none !important;
   }
 }
+
+
+/* ==========================================================================
+   V8 MODERN GBA BATTLE UI — 4-PART ARMOR METERS & 4-WAY COMMAND DIAMOND
+   ========================================================================== */
+.b-phase-badge {
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.2);
+  color: #cbd5e1;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+}
+.b-phase-badge.ph-ready {
+  background: rgba(56, 189, 248, 0.28);
+  color: #7dd3fc;
+  border-color: #38bdf8;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.45);
+}
+.b-phase-badge.ph-run {
+  background: rgba(250, 204, 21, 0.24);
+  color: #fde047;
+  border-color: #facc15;
+}
+.b-phase-badge.ph-cool {
+  background: rgba(129, 140, 248, 0.22);
+  color: #c7d2fe;
+  border-color: #818cf8;
+}
+.b-phase-badge.ph-ko {
+  background: rgba(244, 63, 94, 0.28);
+  color: #fda4af;
+  border-color: #f43f5e;
+}
+
+.b-bars-mini {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  margin: 3px 0 5px;
+}
+.b-bars-mini .b-bar {
+  height: 4px;
+}
+
+.b-parts-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+.b-part-meter {
+  background: rgba(10, 22, 46, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  border-radius: 5px;
+  padding: 2px 4px 3px;
+}
+.b-part-meter.low {
+  border-color: rgba(245, 158, 11, 0.65);
+}
+.b-part-meter.broken {
+  background: rgba(127, 29, 29, 0.42);
+  border-color: rgba(244, 63, 94, 0.72);
+  opacity: 0.72;
+}
+.b-part-hdr {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 9px;
+  font-weight: 800;
+  color: #bae6fd;
+  line-height: 1.1;
+  margin-bottom: 2px;
+}
+.b-part-hdr b {
+  color: #ffffff;
+  font-size: 9px;
+}
+.b-part-meter.broken .b-part-hdr,
+.b-part-meter.broken .b-part-hdr b {
+  color: #fda4af;
+}
+.b-part-track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+.b-part-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #38bdf8, #4ade80);
+  transition: width 0.2s ease;
+}
+.b-part-meter.low .b-part-fill {
+  background: linear-gradient(90deg, #f59e0b, #facc15);
+}
+.b-part-meter.broken .b-part-fill {
+  background: #f43f5e;
+}
+
+/* Modernized GBA 4-Way Command Diamond / Cross */
+.command-header .cmd-target {
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.command-header kbd {
+  font-size: 9px;
+  font-weight: 800;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(255,255,255,0.14);
+  border: 1px solid rgba(255,255,255,0.28);
+  color: #fef08a;
+}
+
+.command-grid.command-diamond {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  grid-template-areas:
+    ". top ."
+    "left bottom right";
+  gap: 6px;
+  align-items: stretch;
+}
+.command-diamond .cmd-pos-top { grid-area: top; }
+.command-diamond .cmd-pos-left { grid-area: left; }
+.command-diamond .cmd-pos-right { grid-area: right; }
+.command-diamond .cmd-pos-bottom { grid-area: bottom; }
+
+.command-diamond .cmd-btn {
+  position: relative;
+  padding: 7px 9px;
+  min-height: 54px;
+  border-radius: 10px;
+}
+.cmd-key-hint {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  color: #e2e8f0;
+  pointer-events: none;
+}
+.cmd-guard-btn {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.22), rgba(14, 165, 233, 0.26)) !important;
+  border-color: rgba(56, 189, 248, 0.65) !important;
+}
+
+@media (max-width: 720px) {
+  .command-grid.command-diamond {
+    grid-template-columns: 1fr 1fr;
+    grid-template-areas:
+      "top top"
+      "left right"
+      "bottom bottom";
+    gap: 5px;
+  }
+  .command-diamond .cmd-btn {
+    min-height: 46px;
+    padding: 5px 8px;
+  }
+  .cmd-key-hint {
+    display: none;
+  }
+  .b-parts-grid {
+    gap: 3px;
+  }
+  .b-part-meter {
+    padding: 2px 3px;
+  }
+}
