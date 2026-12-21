@@ -15,6 +15,10 @@
     'field-colosseum': 'assets/field-colosseum.webp',
     'map-town': 'assets/map-town.webp',
     'map-lab': 'assets/map-lab.webp',
+    'iso-town': 'assets/iso-town.webp',
+    'iso-workshop': 'assets/iso-workshop.webp',
+    'iso-exchange': 'assets/iso-exchange.webp',
+    'iso-colosseum': 'assets/iso-colosseum.webp',
     'portrait-kai': 'assets/portrait-kai.webp',
     'portrait-mara': 'assets/portrait-mara.webp',
     'portrait-jax': 'assets/portrait-jax.webp',
@@ -39,14 +43,14 @@
     Object.keys(ASSET_MANIFEST).forEach((key) => {
       const img = new Image();
       img.decoding = 'async';
-      img.src = ASSET_MANIFEST[key];
+      img.src = ASSET_MANIFEST[key] + '?v=6';
       ASSETS[key] = img;
     });
     const partKeys = ['chassis_pro', 'chassis_scrap', ...Object.keys(XPART_BY_ID)];
     partKeys.forEach((pid) => {
       const img = new Image();
       img.decoding = 'async';
-      img.src = 'assets/parts/' + pid + '.webp';
+      img.src = 'assets/parts/' + pid + '.webp?v=6';
       PART_ASSETS[pid] = img;
     });
   }
@@ -63,7 +67,7 @@
   }
 
   function getPartAssetPath(pid) {
-    return 'assets/parts/' + pid + '.webp';
+    return 'assets/parts/' + pid + '.webp?v=6';
   }
 
   function hexToRgba(hex, alpha) {
@@ -302,8 +306,8 @@
     const imgChassis = getPartAsset(chassisKey);
 
     if (imgLArm && imgRArm && imgLegs && imgOptic && imgChassis) {
-      const RIG = 0.48;
-      const drawModularPart = (img, ax, ay, pxFrac, pyFrac, partScale, rot, isBroken, damageSeed) => {
+      const RIG = 0.52;
+      const drawModularPart = (img, ax, ay, pxFrac, pyFrac, partScale, rot, isBroken, damageSeed, castShadow = true) => {
         const w = img.naturalWidth * RIG * partScale;
         const h = img.naturalHeight * RIG * partScale;
         ctx.save();
@@ -312,8 +316,15 @@
         if (isBroken) {
           ctx.filter = 'brightness(0.36) saturate(0.22)';
           ctx.globalAlpha = 0.88;
+        } else if (castShadow) {
+          ctx.shadowColor = 'rgba(7, 16, 36, 0.52)';
+          ctx.shadowBlur = 4;
+          ctx.shadowOffsetX = 0;
+          ctx.shadowOffsetY = 2;
         }
         ctx.drawImage(img, -w * pxFrac, -h * pyFrac, w, h);
+        ctx.shadowColor = 'transparent';
+        ctx.shadowBlur = 0;
         ctx.filter = 'none';
         ctx.globalAlpha = 1;
         if (isBroken) {
@@ -344,17 +355,33 @@
       const rArmBroken = !!broken.rArm;
       const legsBroken = !!broken.legs;
       const opticBroken = !!broken.optic;
+      const coreColor = mem.color || '#38bdf8';
+      const pulse = 0.6 + 0.4 * Math.sin(t * 5.2);
 
-      // 1. Back Arm (L-Arm)
-      const lArmAngle = lArmBroken ? 0.52 : (-0.22 + lArmRot);
-      drawModularPart(imgLArm, 11, -18, 0.20, 0.22, 0.88, lArmAngle, lArmBroken, 1.1);
+      // 0. Back Thruster Energy Vents (subtle title-screen anime mecha plasma glow)
+      if (!legsBroken) {
+        ctx.save();
+        const tg = ctx.createRadialGradient(-16, -6, 1, -18, -2, 18);
+        tg.addColorStop(0, hexToRgba(coreColor, 0.52 * pulse));
+        tg.addColorStop(0.55, hexToRgba(coreColor, 0.16 * pulse));
+        tg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = tg;
+        ctx.beginPath();
+        ctx.ellipse(-16, -4, 14, 18, 0.25, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // 1. Back Arm (L-Arm) socketed into rear shoulder
+      const lArmAngle = lArmBroken ? 0.52 : (-0.18 + lArmRot);
+      drawModularPart(imgLArm, 10, -15, 0.22, 0.24, 0.90, lArmAngle, lArmBroken, 1.1, false);
       if (activeSlot === 'lArm' && !lArmBroken && (meleeArc > 0.05 || muzzleGlow > 0.05)) {
         ctx.save();
-        ctx.translate(11, -18);
+        ctx.translate(10, -15);
         ctx.rotate(lArmAngle);
-        const acc = (lArm.visual && lArm.visual.accent) || mem.color;
+        const acc = (lArm.visual && lArm.visual.accent) || coreColor;
         if (meleeArc > 0.05) {
-          ctx.strokeStyle = hexToRgba(acc, 0.9 * meleeArc);
+          ctx.strokeStyle = hexToRgba(acc, 0.92 * meleeArc);
           ctx.lineWidth = 7 * meleeArc;
           ctx.beginPath();
           ctx.arc(28, 12, 34, -0.9, 0.85);
@@ -373,26 +400,49 @@
         ctx.restore();
       }
 
-      // Glowing Cyan Magnetic Core Socket Rings (100% original X Droids modular tech)
+      // 2. Articulated Gunmetal Inner-Frame (Waist, Pelvis, Rear Shoulder & Neck Piston — zero gaps!)
       ctx.save();
-      const ringPulse = 0.65 + 0.35 * Math.sin(t * 5.2);
-      ctx.strokeStyle = `rgba(56, 189, 248, ${0.72 * ringPulse})`;
-      ctx.lineWidth = 2.2;
-      [[0, -24, 9], [-12, -14, 7], [11, -15, 7], [0, 8, 10]].forEach(([sx, sy, sr]) => {
-        ctx.beginPath();
-        ctx.arc(sx, sy, sr, 0, Math.PI * 2);
-        ctx.stroke();
-      });
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = '#0a1628';
+      ctx.lineWidth = 2.0;
+
+      // Armored Waist / Pelvis Hydraulic Core bridging Chassis & Legs
+      const waistGrad = ctx.createLinearGradient(-12, 2, 12, 16);
+      waistGrad.addColorStop(0, '#475569');
+      waistGrad.addColorStop(0.5, '#1e293b');
+      waistGrad.addColorStop(1, '#0f172a');
+      ctx.fillStyle = waistGrad;
+      ctx.beginPath();
+      ctx.roundRect(-12, 2, 24, 15, 5);
+      ctx.fill();
+      ctx.stroke();
+      // Gold/cyan hydraulic waist trim
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(-7, 6, 14, 2.5);
+      ctx.fillStyle = hexToRgba(coreColor, 0.85 * pulse);
+      ctx.fillRect(-4, 10, 8, 2.5);
+
+      // Rear Shoulder Ball-Joint
+      ctx.fillStyle = '#1e293b';
+      ctx.beginPath();
+      ctx.arc(10, -14, 7.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = hexToRgba(coreColor, 0.72 * pulse);
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(10, -14, 4.2, 0, Math.PI * 2);
+      ctx.stroke();
       ctx.restore();
 
-      // 2. Legs / Drive
+      // 3. Legs / Drive
       const legStrideY = opts.running && !legsBroken ? Math.sin(t * 16) * 2.2 : 0;
       const legTilt = opts.running && !legsBroken ? Math.sin(t * 16) * 0.07 : 0;
       if (lStyle === 'hover' && !legsBroken) {
         const hoverPulse = 0.72 + 0.28 * Math.sin(t * 11);
-        const acc = (legs.visual && legs.visual.accent) || mem.color;
+        const acc = (legs.visual && legs.visual.accent) || coreColor;
         const hg = ctx.createRadialGradient(0, 44, 2, 0, 44, 26 * hoverPulse);
-        hg.addColorStop(0, hexToRgba(acc, 0.62 * hoverPulse));
+        hg.addColorStop(0, hexToRgba(acc, 0.65 * hoverPulse));
         hg.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.fillStyle = hg;
         ctx.beginPath();
@@ -400,46 +450,85 @@
         ctx.fill();
       }
       if (lStyle === 'treads') {
-        drawModularPart(imgLegs, 0, 12 + legStrideY * 0.4, 0.50, 0.14, 0.96, 0, legsBroken, 2.3);
+        drawModularPart(imgLegs, 0, 11 + legStrideY * 0.4, 0.50, 0.14, 0.96, 0, legsBroken, 2.3);
       } else if (lStyle === 'hover') {
-        drawModularPart(imgLegs, 0, 13 + Math.sin(t * 6) * 1.4, 0.50, 0.16, 0.94, 0, legsBroken, 2.3);
+        drawModularPart(imgLegs, 0, 12 + Math.sin(t * 6) * 1.4, 0.50, 0.16, 0.95, 0, legsBroken, 2.3);
       } else {
-        drawModularPart(imgLegs, 0, 10 + legStrideY, 0.50, 0.10, 0.94, legTilt, legsBroken, 2.3);
+        drawModularPart(imgLegs, 0, 9 + legStrideY, 0.50, 0.10, 0.95, legTilt, legsBroken, 2.3);
       }
 
-      // 3. Chassis Core
-      drawModularPart(imgChassis, 0, -4, 0.50, 0.50, 0.95, 0, false, 0);
-      const corePulse = 0.45 + 0.35 * Math.sin(t * 5.2);
-      const cg = ctx.createRadialGradient(2, -7, 1, 2, -7, 12);
-      cg.addColorStop(0, hexToRgba(mem.color, 0.55 * corePulse));
+      // 4. Articulated Gunmetal Neck Collar (bridging Chassis & Optic)
+      ctx.save();
+      ctx.fillStyle = '#1e293b';
+      ctx.strokeStyle = '#0a1628';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-8, -30, 16, 12, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(-5, -27, 3, 6);
+      ctx.fillRect(2, -27, 3, 6);
+      ctx.restore();
+
+      // 5. Chassis Core + Glowing Cyan X-Core Reactor & Specular Rim
+      drawModularPart(imgChassis, 0, -5, 0.50, 0.50, 0.98, 0, false, 0);
+      ctx.save();
+      const cg = ctx.createRadialGradient(2, -7, 1, 2, -7, 14);
+      cg.addColorStop(0, '#ffffff');
+      cg.addColorStop(0.32, hexToRgba(coreColor, 0.72 * pulse));
       cg.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = cg;
       ctx.beginPath();
-      ctx.arc(2, -7, 12, 0, Math.PI * 2);
+      ctx.arc(2, -7, 14, 0, Math.PI * 2);
       ctx.fill();
+      // Subtle anime metallic sheen sweep across upper chest
+      const sheen = 0.22 + 0.16 * Math.sin(t * 2.8);
+      ctx.strokeStyle = `rgba(255, 255, 255, ${sheen})`;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(-10, -16);
+      ctx.lineTo(10, -19);
+      ctx.stroke();
+      ctx.restore();
 
-      // 4. Optic / Head
-      drawModularPart(imgOptic, 1, -29, 0.50, 0.82, 0.84, headTilt + (opticBroken ? 0.25 : 0), opticBroken, 3.7);
+      // 6. Optic / Head
+      drawModularPart(imgOptic, 1, -27, 0.50, 0.80, 0.88, headTilt + (opticBroken ? 0.25 : 0), opticBroken, 3.7);
       if (opticFlare > 0.05 && !opticBroken) {
-        const acc = (optic.visual && optic.visual.accent) || mem.color;
-        const fg = ctx.createRadialGradient(10, -43, 1, 10, -43, 20 * opticFlare);
+        const acc = (optic.visual && optic.visual.accent) || coreColor;
+        const fg = ctx.createRadialGradient(10, -41, 1, 10, -41, 20 * opticFlare);
         fg.addColorStop(0, '#ffffff');
-        fg.addColorStop(0.4, hexToRgba(acc, 0.9));
+        fg.addColorStop(0.4, hexToRgba(acc, 0.92));
         fg.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.fillStyle = fg;
         ctx.beginPath();
-        ctx.arc(10, -43, 20 * opticFlare, 0, Math.PI * 2);
+        ctx.arc(10, -41, 20 * opticFlare, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // 5. Front Arm (R-Arm)
-      const rArmAngle = rArmBroken ? 0.58 : (0.06 + rArmRot);
-      drawModularPart(imgRArm, -13, -10, 0.18, 0.28, 0.94, rArmAngle, rArmBroken, 4.9);
+      // 7. Front Shoulder Actuator Joint + Front Arm (R-Arm)
+      ctx.save();
+      ctx.fillStyle = '#1e293b';
+      ctx.strokeStyle = '#0a1628';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(-11, -11, 7.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(-11, -11, 4.4, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      const rArmAngle = rArmBroken ? 0.58 : (0.04 + rArmRot);
+      drawModularPart(imgRArm, -11, -11, 0.20, 0.28, 0.96, rArmAngle, rArmBroken, 4.9);
       if (activeSlot === 'rArm' && !rArmBroken && (meleeArc > 0.05 || muzzleGlow > 0.05)) {
         ctx.save();
-        ctx.translate(-13, -10);
+        ctx.translate(-11, -11);
         ctx.rotate(rArmAngle);
-        const acc = (rArm.visual && rArm.visual.accent) || mem.color;
+        const acc = (rArm.visual && rArm.visual.accent) || coreColor;
         if (muzzleGlow > 0.05) {
           const mg = ctx.createRadialGradient(58, 12, 1, 58, 12, 18 * muzzleGlow);
           mg.addColorStop(0, '#ffffff');
@@ -451,7 +540,7 @@
           ctx.fill();
         }
         if (meleeArc > 0.05) {
-          ctx.strokeStyle = hexToRgba(acc, 0.9 * meleeArc);
+          ctx.strokeStyle = hexToRgba(acc, 0.92 * meleeArc);
           ctx.lineWidth = 7 * meleeArc;
           ctx.beginPath();
           ctx.arc(32, 10, 32, -0.85, 0.85);
@@ -1416,26 +1505,55 @@
       ctx.scale(this.zoom, this.zoom);
       ctx.translate(-Math.round(this.camX), -Math.round(this.camY));
 
-      // 2. Diorama Floor Slab Drop-Edge (crisp 2.5D floating platform feel)
-      this.drawMapSlabEdge(ctx, cols, rows, isIndoor, map.id);
+      // 2. Hand-Drawn 2.5D Isometric Anime Map Artwork (with graceful procedural fallback)
+      const isoKeyMap = {
+        neon_docks: 'iso-town',
+        garage: 'iso-workshop',
+        exchange: 'iso-exchange',
+        colosseum: 'iso-colosseum'
+      };
+      const isoArt = getAsset(isoKeyMap[map.id] || 'iso-town');
+      const useHandDrawnIso = !!isoArt;
 
-      // 3. Isometric Ground Tiles (back-to-front by x + y)
-      const doorSet = new Set((map.doors || []).map(d => d.x + ',' + d.y));
-      for (let sum = 0; sum <= cols + rows - 2; sum++) {
-        for (let tx = 0; tx < cols; tx++) {
-          const ty = sum - tx;
-          if (ty < 0 || ty >= rows) continue;
-          const ch = map.grid[ty][tx];
-          this.drawIsoGroundTile(ctx, ch, tx, ty, time, isIndoor, map, doorSet.has(tx + ',' + ty));
-        }
-      }
+      if (useHandDrawnIso) {
+        const leftX = this.tileToIso(0, rows - 1).x - this.isoW * 0.5;
+        const rightX = this.tileToIso(cols - 1, 0).x + this.isoW * 0.5;
+        const topY = this.tileToIso(0, 0).y - this.isoH * 0.5;
+        const botY = this.tileToIso(cols - 1, rows - 1).y + this.isoH * 0.5;
+        const diamondW = rightX - leftX;
+        const diamondH = botY - topY;
+        const padX = isIndoor ? diamondW * 0.08 : diamondW * 0.05;
+        const padTop = isIndoor ? diamondH * 0.28 : diamondH * 0.14;
+        const padBot = isIndoor ? diamondH * 0.06 : diamondH * 0.08;
+        const drawX = leftX - padX;
+        const drawY = topY - padTop;
+        const drawW = diamondW + padX * 2;
+        const drawH = diamondH + padTop + padBot;
 
-      // 4. Special Floor Overlays (Crosswalks, Pier Deck, Indoor Repair Bay / Arena Court)
-      if (!isIndoor) {
-        this.drawTownCrosswalksAndPier(ctx, map, time);
+        // Soft ambient drop shadow beneath floating isometric diorama
+        ctx.save();
+        ctx.shadowColor = 'rgba(11, 29, 58, 0.26)';
+        ctx.shadowBlur = 24;
+        ctx.shadowOffsetY = 10;
+        ctx.drawImage(isoArt, drawX, drawY, drawW, drawH);
+        ctx.restore();
       } else {
-        this.drawIndoorFloorDetails(ctx, map, time);
-        this.drawIndoorBackWalls(ctx, map, cols, rows, time);
+        this.drawMapSlabEdge(ctx, cols, rows, isIndoor, map.id);
+        const doorSet = new Set((map.doors || []).map(d => d.x + ',' + d.y));
+        for (let sum = 0; sum <= cols + rows - 2; sum++) {
+          for (let tx = 0; tx < cols; tx++) {
+            const ty = sum - tx;
+            if (ty < 0 || ty >= rows) continue;
+            const ch = map.grid[ty][tx];
+            this.drawIsoGroundTile(ctx, ch, tx, ty, time, isIndoor, map, doorSet.has(tx + ',' + ty));
+          }
+        }
+        if (!isIndoor) {
+          this.drawTownCrosswalksAndPier(ctx, map, time);
+        } else {
+          this.drawIndoorFloorDetails(ctx, map, time);
+          this.drawIndoorBackWalls(ctx, map, cols, rows, time);
+        }
       }
 
       // 5. Glowing Door / Portal Mats (on ground, under characters)
@@ -1478,8 +1596,8 @@
       // 8. Build Depth-Sorted 3D World Objects (Buildings, Trees, Workbenches, Terminals, Crates, NPCs, Kai)
       const drawList = [];
 
-      // Outdoor Buildings & Trees
-      if (!isIndoor) {
+      // Outdoor Buildings & Trees (only when procedural fallback is active)
+      if (!useHandDrawnIso && !isIndoor) {
         (map.buildings || []).forEach((b) => {
           drawList.push({
             kind: 'building',
@@ -1506,7 +1624,7 @@
             }
           }
         }
-      } else {
+      } else if (!useHandDrawnIso) {
         // Group contiguous 'T' tiles into crisp 3D workbenches/counters
         const benchBlocks = this.extractFurnitureBlocks(map);
         benchBlocks.forEach((blk) => {
@@ -2508,7 +2626,7 @@
       ctx.rotate(tilt);
       ctx.scale(flipX, 1);
       if (sprite) {
-        const targetH = isPlayer ? 74 : 70;
+        const targetH = isPlayer ? 68 : 64;
         const aspect = sprite.naturalWidth / Math.max(1, sprite.naturalHeight);
         const drawW = targetH * aspect;
         ctx.drawImage(sprite, -drawW * 0.5, 8 - targetH, drawW, targetH);

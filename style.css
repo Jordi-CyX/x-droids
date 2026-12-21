@@ -2612,3 +2612,116 @@ html, body, #app {
   display: none !important;
   pointer-events: none !important;
 }
+
+
+/* ========== X DROIDS v6: PC-FIRST DESKTOP POLISH & SKY-TOWER FIX ========== */
+
+/* Fix cramped Sky-Tower highlight card on BOTH mobile and desktop */
+.item-card {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 12px !important;
+  padding: 11px 14px !important;
+}
+
+.item-card .item-main {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+}
+
+.item-card .btn-primary,
+.item-card .btn-sm,
+.item-card .chip-btn {
+  width: auto !important;
+  flex: 0 0 auto !important;
+  white-space: nowrap !important;
+}
+
+.item-card.tower-highlight {
+  padding: 14px 16px !important;
+  gap: 14px !important;
+  flex-wrap: wrap !important;
+  border-width: 2px !important;
+  box-shadow: 0 6px 20px rgba(251, 191, 36, 0.18) !important;
+}
+
+.item-card.tower-highlight .item-title {
+  font-size: 14.5px !important;
+  line-height: 1.35 !important;
+}
+
+.item-card.tower-highlight .item-sub {
+  font-size: 12px !important;
+  margin-top: 4px !important;
+  color: #e2e8f0 !important;
+}
+
+/* Desktop / PC-First Spacious Layout (Primary Target: 1280x800+) */
+@media (min-width: 900px) {
+  .full-modal {
+    max-width: 1080px !important;
+    width: min(94vw, 1080px) !important;
+    height: min(90vh, 800px) !important;
+    padding: 18px 22px !important;
+  }
+
+  .modal-header h2 {
+    font-size: 22px !important;
+  }
+
+  /* Spacious 2-column Deck & Exchange grids on PC */
+  .deck-content,
+  .exchange-list {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 10px 12px !important;
+    align-content: start !important;
+    padding-right: 6px !important;
+  }
+
+  .deck-content > .deck-section-title,
+  .deck-content > .item-card.tower-highlight,
+  .deck-content > .equipped-info,
+  .exchange-list > .deck-section-title {
+    grid-column: 1 / -1 !important;
+  }
+
+  /* Spacious Desktop Hangar & Upgrade Forge */
+  .garage-layout {
+    gap: 18px !important;
+  }
+
+  /* Wide Cinematic Desktop Battle HUD */
+  .battle-arena-wrap {
+    flex: 1 1 58% !important;
+    min-height: 360px !important;
+  }
+
+  .battle-hud-shell {
+    padding: 10px 24px 14px !important;
+  }
+
+  .battle-hud-shell > * {
+    max-width: 1120px;
+    width: 100%;
+    margin-left: auto !important;
+    margin-right: auto !important;
+  }
+
+  .battle-status-row {
+    gap: 14px !important;
+  }
+
+  .b-card {
+    padding: 7px 11px !important;
+    gap: 10px !important;
+  }
+}
+
+/* Hide touch virtual D-pad on PC mouse/keyboard screens so the hand-drawn isometric world shines unobstructed */
+@media (min-width: 900px) and (hover: hover) and (pointer: fine) {
+  .dpad {
+    display: none !important;
+  }
+}
