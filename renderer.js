@@ -43,14 +43,14 @@
     Object.keys(ASSET_MANIFEST).forEach((key) => {
       const img = new Image();
       img.decoding = 'async';
-      img.src = ASSET_MANIFEST[key] + '?v=8';
+      img.src = ASSET_MANIFEST[key] + '?v=9';
       ASSETS[key] = img;
     });
     const partKeys = ['chassis_pro', 'chassis_scrap', ...Object.keys(XPART_BY_ID)];
     partKeys.forEach((pid) => {
       const img = new Image();
       img.decoding = 'async';
-      img.src = 'assets/parts/' + pid + '.webp?v=8';
+      img.src = 'assets/parts/' + pid + '.webp?v=9';
       PART_ASSETS[pid] = img;
     });
   }
@@ -67,7 +67,7 @@
   }
 
   function getPartAssetPath(pid) {
-    return 'assets/parts/' + pid + '.webp?v=8';
+    return 'assets/parts/' + pid + '.webp?v=9';
   }
 
   function hexToRgba(hex, alpha) {
@@ -149,6 +149,271 @@
   // =========================================================================
   // HD ARTICULATED MECH SPRITE RENDERER (with Attack Phases & Salvage Look)
   // =========================================================================
+
+  // =========================================================================
+  // BARE METALLIC INNER EXOSKELETON / FRAME RENDERERS (v9 Part Destruction)
+  // Shown immediately whenever any part (head/lArm/rArm/legs) reaches 0 HP,
+  // both on the GBA cutover stage and on the half top-down running field.
+  // =========================================================================
+  function drawExoSparks(ctx, x, y, t, seed, s = 1) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(s, s);
+    // Subtle dark smoke wisp
+    const sp = (t * 1.9 + seed) % 1;
+    ctx.fillStyle = 'rgba(30, 41, 59, ' + (0.48 * (1 - sp)) + ')';
+    ctx.beginPath();
+    ctx.arc(Math.sin(t * 4.5 + seed * 3) * 4, -4 - sp * 18, 3.5 + sp * 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    // Intermittent crisp electric spark arc
+    if (Math.sin(t * 21 + seed * 9.3) > 0.35) {
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2.0;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-6, -2);
+      ctx.lineTo(-1, -8);
+      ctx.lineTo(3, -3);
+      ctx.lineTo(8, -9);
+      ctx.stroke();
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(3, -3, 2.0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawExoHead(ctx, x, y, rot, t, s = 1, seed = 3.7) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot || 0);
+    ctx.scale(s, s);
+    const INK = '#0b1224';
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    // Exposed neck hydraulic pistons
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.2;
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(-6, -6, 4, 9);
+    ctx.strokeRect(-6, -6, 4, 9);
+    ctx.fillRect(2, -6, 4, 9);
+    ctx.strokeRect(2, -6, 4, 9);
+
+    // Bare metallic inner skull frame (no helmet armor)
+    const skullGrad = ctx.createLinearGradient(-12, -26, 12, -4);
+    skullGrad.addColorStop(0, '#64748b');
+    skullGrad.addColorStop(0.5, '#334155');
+    skullGrad.addColorStop(1, '#1e293b');
+    ctx.fillStyle = skullGrad;
+    ctx.beginPath();
+    ctx.moveTo(-10, -8);
+    ctx.lineTo(-12, -19);
+    ctx.lineTo(-6, -26);
+    ctx.lineTo(7, -26);
+    ctx.lineTo(13, -18);
+    ctx.lineTo(11, -8);
+    ctx.lineTo(6, -5);
+    ctx.lineTo(-6, -5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Inner steel rib & bolt details
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(-7, -22);
+    ctx.lineTo(6, -22);
+    ctx.stroke();
+
+    // Hollow dark optic socket + bare sensor lens
+    ctx.fillStyle = '#090f1d';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.roundRect(-2, -20, 13, 8, 2.5);
+    ctx.fill();
+    ctx.stroke();
+
+    // Faint flickering damaged sensor LED
+    const blink = Math.sin(t * 16 + seed) > 0.1;
+    ctx.fillStyle = blink ? '#ef4444' : '#450a0a';
+    ctx.beginPath();
+    ctx.arc(6.5, -16, 2.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Exposed mechanical jaw strut
+    ctx.fillStyle = '#475569';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.roundRect(-4, -10, 12, 5, 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Side ear-servo bolt
+    ctx.fillStyle = '#94a3b8';
+    ctx.beginPath();
+    ctx.arc(-5, -15, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    drawExoSparks(ctx, 2, -16, t, seed, 0.9);
+    ctx.restore();
+  }
+
+  function drawExoArm(ctx, x, y, rot, t, s = 1, seed = 1.9) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot || 0);
+    ctx.scale(s, s);
+    const INK = '#0b1224';
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    // Bare shoulder ball-joint socket
+    ctx.fillStyle = '#334155';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(0, 0, 7.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#94a3b8';
+    ctx.beginPath();
+    ctx.arc(0, 0, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Upper-arm twin hydraulic steel rods
+    ctx.fillStyle = '#475569';
+    ctx.beginPath();
+    ctx.roundRect(4, -4, 18, 8, 2.5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(7, -1.8, 12, 2.2);
+
+    // Elbow servo hinge
+    ctx.fillStyle = '#1e293b';
+    ctx.beginPath();
+    ctx.arc(23, 0, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#94a3b8';
+    ctx.beginPath();
+    ctx.arc(23, 0, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Bare skeletal forearm frame (angled slightly limp)
+    ctx.save();
+    ctx.translate(23, 0);
+    ctx.rotate(0.28);
+    ctx.fillStyle = '#334155';
+    ctx.beginPath();
+    ctx.roundRect(3, -3.5, 16, 7, 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(5, -1.2, 11, 2);
+    // Skeletal manipulator clamp
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.2;
+    ctx.fillStyle = '#475569';
+    ctx.beginPath();
+    ctx.moveTo(19, -4); ctx.lineTo(26, -6); ctx.lineTo(24, -1); ctx.lineTo(19, -1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(19, 4); ctx.lineTo(26, 6); ctx.lineTo(24, 1); ctx.lineTo(19, 1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    drawExoSparks(ctx, 14, -2, t, seed, 0.85);
+    ctx.restore();
+  }
+
+  function drawExoLegs(ctx, x, y, strideSin, strideAmp, t, s = 1, seed = 2.3) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(s, s);
+    const INK = '#0b1224';
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    const swing = strideAmp ? strideSin * 0.28 * strideAmp : 0;
+    const drawSingleExoLeg = (hipX, angle, isFront) => {
+      ctx.save();
+      ctx.translate(hipX, 0);
+      ctx.rotate(angle);
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2.3;
+
+      // Bare thigh piston strut
+      ctx.fillStyle = isFront ? '#475569' : '#334155';
+      ctx.beginPath();
+      ctx.roundRect(-3.5, 0, 7, 17, 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(-1.2, 3, 2.2, 10);
+
+      // Bare knee servo joint
+      ctx.fillStyle = '#1e293b';
+      ctx.beginPath();
+      ctx.arc(0, 17, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#94a3b8';
+      ctx.beginPath();
+      ctx.arc(0, 17, 2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Bare shin frame
+      ctx.fillStyle = isFront ? '#334155' : '#1e293b';
+      ctx.beginPath();
+      ctx.roundRect(-3, 20, 6, 15, 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Bare mechanical foot frame
+      ctx.fillStyle = '#475569';
+      ctx.beginPath();
+      ctx.moveTo(-5, 34);
+      ctx.lineTo(10, 34);
+      ctx.lineTo(12, 39);
+      ctx.lineTo(-6, 39);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    drawSingleExoLeg(6, -swing + 0.08, false);
+    drawSingleExoLeg(-6, swing - 0.08, true);
+
+    // Bare pelvis cross-bar
+    ctx.fillStyle = '#334155';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.roundRect(-10, -3, 20, 7, 3);
+    ctx.fill();
+    ctx.stroke();
+
+    drawExoSparks(ctx, 0, 14, t, seed, 0.9);
+    ctx.restore();
+  }
+
   function drawDroid(ctx, cx, cy, scale, partsMap, opts = {}) {
     const optic = XPART_BY_ID[partsMap.optic];
     const lArm = XPART_BY_ID[partsMap.lArm];
@@ -594,11 +859,15 @@
         ctx.restore();
       }
 
-      // 1. Back Arm (L-Arm) socketed into rear shoulder
-      const lArmAngle = lArmBroken ? 0.56 : (-0.14 + lArmRot);
+      // 1. Back Arm (L-Arm) socketed into rear shoulder (or bare exoskeleton when broken!)
+      const lArmAngle = lArmBroken ? 0.52 : (-0.14 + lArmRot);
       const lArmPivotX = 10;
       const lArmPivotY = -15 + chestBreathY + lArmLiftY;
-      drawModularPart(imgLArm, lArmPivotX, lArmPivotY, 0.22, 0.24, 0.92, lArmAngle, lArmBroken, 1.1, false);
+      if (lArmBroken) {
+        drawExoArm(ctx, lArmPivotX, lArmPivotY, lArmAngle, t, 0.96, 1.1);
+      } else {
+        drawModularPart(imgLArm, lArmPivotX, lArmPivotY, 0.22, 0.24, 0.92, lArmAngle, false, 1.1, false);
+      }
       if (activeSlot === 'lArm' && !lArmBroken) {
         const acc = (lArm.visual && lArm.visual.accent) || coreColor;
         const mx = lArmPivotX + Math.cos(lArmAngle) * 54 - Math.sin(lArmAngle) * 14;
@@ -632,7 +901,7 @@
       const backKnee = !legsBroken && strideAmp !== 0 ? Math.max(0.05, -Math.cos(stridePhase) * 0.42) : 0.16;
       const frontKnee = !legsBroken && strideAmp !== 0 ? Math.max(0.05, Math.cos(stridePhase) * 0.42) : 0.14;
 
-      if (lStyle !== 'treads' && lStyle !== 'hover') {
+      if (!legsBroken && lStyle !== 'treads' && lStyle !== 'hover') {
         ctx.save();
         ctx.scale(1, kneeSquash);
         drawArticulatedLegBone(6, 10, backLegSwing, backKnee, false, legAccent);
@@ -702,12 +971,14 @@
           });
         }
       }
-      if (lStyle === 'treads') {
-        drawModularPart(imgLegs, 0, 11 + legStrideY * 0.35, 0.50, 0.14, 0.98, 0, legsBroken, 2.3);
+      if (legsBroken) {
+        drawExoLegs(ctx, 0, 11, strideSin, strideAmp, t, 1.0, 2.3);
+      } else if (lStyle === 'treads') {
+        drawModularPart(imgLegs, 0, 11 + legStrideY * 0.35, 0.50, 0.14, 0.98, 0, false, 2.3);
       } else if (lStyle === 'hover') {
-        drawModularPart(imgLegs, 0, 12 + Math.sin(t * 6 + phaseOff) * 1.8, 0.50, 0.16, 0.97, state === 'charge' ? 0.14 : 0, legsBroken, 2.3);
+        drawModularPart(imgLegs, 0, 12 + Math.sin(t * 6 + phaseOff) * 1.8, 0.50, 0.16, 0.97, state === 'charge' ? 0.14 : 0, false, 2.3);
       } else {
-        drawModularPart(imgLegs, 0, 9 + legStrideY, 0.50, 0.10, 0.97, legTilt, legsBroken, 2.3);
+        drawModularPart(imgLegs, 0, 9 + legStrideY, 0.50, 0.10, 0.97, legTilt, false, 2.3);
         drawArticulatedLegBone(-6, 12, frontLegSwing, frontKnee, true, legAccent);
       }
       ctx.restore();
@@ -758,9 +1029,13 @@
       ctx.stroke();
       ctx.restore();
 
-      // 6. Optic / Head with subtle visor scan & optic flare
+      // 6. Optic / Head with subtle visor scan & optic flare (or bare skull exoskeleton!)
       const opticY = -28 + chestBreathY;
-      drawModularPart(imgOptic, 1, opticY, 0.50, 0.80, 0.90, headTilt + (opticBroken ? 0.28 : 0), opticBroken, 3.7);
+      if (opticBroken) {
+        drawExoHead(ctx, 1, opticY + 2, headTilt + 0.16, t, 1.02, 3.7);
+      } else {
+        drawModularPart(imgOptic, 1, opticY, 0.50, 0.80, 0.90, headTilt, false, 3.7);
+      }
       if (!opticBroken && !isKO) {
         const acc = (optic && optic.visual && optic.visual.accent) || coreColor;
         const visorG = ctx.createRadialGradient(10, opticY - 13, 1, 10, opticY - 13, 9 + 14 * opticFlare);
@@ -778,29 +1053,32 @@
         }
       }
 
-      // 7. Front Shoulder Pauldron Armor Cap + Front Arm (R-Arm)
-      const rArmAngle = rArmBroken ? 0.60 : (0.04 + rArmRot);
+      // 7. Front Shoulder Pauldron Armor Cap + Front Arm (R-Arm) (or bare exoskeleton!)
+      const rArmAngle = rArmBroken ? 0.58 : (0.04 + rArmRot);
       const rArmPivotX = -11;
       const rArmPivotY = -11 + chestBreathY + rArmLiftY;
-      ctx.save();
-      ctx.translate(rArmPivotX, rArmPivotY);
-      ctx.rotate(rArmAngle * 0.45);
-      ctx.fillStyle = (rArm && rArm.visual && rArm.visual.primary) || '#334155';
-      ctx.strokeStyle = '#0c162b';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.moveTo(-10, -8);
-      ctx.lineTo(7, -9);
-      ctx.lineTo(9, 2);
-      ctx.lineTo(-8, 4);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#fbbf24';
-      ctx.fillRect(-6, -5, 10, 2.4);
-      ctx.restore();
-
-      drawModularPart(imgRArm, rArmPivotX, rArmPivotY, 0.20, 0.28, 0.98, rArmAngle, rArmBroken, 4.9);
+      if (rArmBroken) {
+        drawExoArm(ctx, rArmPivotX, rArmPivotY, rArmAngle, t, 1.02, 4.9);
+      } else {
+        ctx.save();
+        ctx.translate(rArmPivotX, rArmPivotY);
+        ctx.rotate(rArmAngle * 0.45);
+        ctx.fillStyle = (rArm && rArm.visual && rArm.visual.primary) || '#334155';
+        ctx.strokeStyle = '#0c162b';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(-10, -8);
+        ctx.lineTo(7, -9);
+        ctx.lineTo(9, 2);
+        ctx.lineTo(-8, 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillRect(-6, -5, 10, 2.4);
+        ctx.restore();
+        drawModularPart(imgRArm, rArmPivotX, rArmPivotY, 0.20, 0.28, 0.98, rArmAngle, false, 4.9);
+      }
       if (activeSlot === 'rArm' && !rArmBroken) {
         const acc = (rArm.visual && rArm.visual.accent) || coreColor;
         const mx = rArmPivotX + Math.cos(rArmAngle) * 58 - Math.sin(rArmAngle) * 10;
@@ -875,14 +1153,18 @@
         ctx.restore();
       }
     } else {
-      drawArmHD(ctx, lArm, -23, -12, !!broken.lArm, -1, t, lArmRot, activeSlot === 'lArm' ? muzzleGlow : 0, activeSlot === 'lArm' ? meleeArc : 0, mem.color);
-      drawLegsHD(ctx, legs, !!broken.legs, t, state === 'charge' || state === 'cooldown');
+      if (broken.lArm) drawExoArm(ctx, 10, -14, 0.52, t, 0.95, 1.1);
+      else drawArmHD(ctx, lArm, -23, -12, false, -1, t, lArmRot, activeSlot === 'lArm' ? muzzleGlow : 0, activeSlot === 'lArm' ? meleeArc : 0, mem.color);
+      if (broken.legs) drawExoLegs(ctx, 0, 12, Math.sin(stridePhase), strideAmp, t, 1.0, 2.3);
+      else drawLegsHD(ctx, legs, false, t, state === 'charge' || state === 'cooldown');
       drawChassisHD(ctx, optic, mem, t);
       ctx.save();
       ctx.rotate(headTilt);
-      drawOpticHD(ctx, optic, !!broken.optic, t, opticFlare, mem.color);
+      if (broken.optic) drawExoHead(ctx, 1, -26, 0.14, t, 1.0, 3.7);
+      else drawOpticHD(ctx, optic, false, t, opticFlare, mem.color);
       ctx.restore();
-      drawArmHD(ctx, rArm, 22, -10, !!broken.rArm, 1, t, rArmRot, activeSlot === 'rArm' ? muzzleGlow : 0, activeSlot === 'rArm' ? meleeArc : 0, mem.color);
+      if (broken.rArm) drawExoArm(ctx, -11, -10, 0.58, t, 1.0, 4.9);
+      else drawArmHD(ctx, rArm, 22, -10, false, 1, t, rArmRot, activeSlot === 'rArm' ? muzzleGlow : 0, activeSlot === 'rArm' ? meleeArc : 0, mem.color);
     }
 
     // Shield Hex-Dome
@@ -3097,31 +3379,21 @@
     const broken = opts.broken || {};
     const teamColor = opts.team === 'enemy' ? '#fb7185' : '#38bdf8';
 
-    const headPri = (optic && optic.visual && optic.visual.primary) || '#e2e8f0';
-    const headAcc = (optic && optic.visual && optic.visual.accent) || mem.color || '#38bdf8';
-    const lPri = (lArm && lArm.visual && lArm.visual.primary) || headPri;
-    const lAcc = (lArm && lArm.visual && lArm.visual.accent) || headAcc;
-    const rPri = (rArm && rArm.visual && rArm.visual.primary) || headPri;
-    const rAcc = (rArm && rArm.visual && rArm.visual.accent) || headAcc;
-    const legPri = (legs && legs.visual && legs.visual.primary) || '#475569';
-    const legAcc = (legs && legs.visual && legs.visual.accent) || teamColor;
-    const driveType = ((legs && legs.driveType) || 'Biped').toLowerCase();
-
     // Bouncy GBA chibi kinematics
-    const speed = running ? 18 : returning ? 15 : 4.2;
+    const speed = running ? 19 : returning ? 15 : 4.2;
     const stride = (running || returning) ? Math.sin(t * speed + phase) : 0;
-    const bounce = ko ? 12 : (running ? Math.abs(Math.sin(t * speed + phase)) * -6.5 : Math.sin(t * 4.2 + phase) * 2.2);
-    const lean = ko ? -0.35 : (running ? 0.16 : returning ? -0.10 : flinch > 0.1 ? -0.22 * flinch : 0);
+    const bounce = ko ? 12 : (running ? Math.abs(Math.sin(t * speed + phase)) * -6.5 : returning ? Math.abs(Math.sin(t * speed + phase)) * -4.2 : Math.sin(t * 4.2 + phase) * 1.8);
+    const lean = ko ? -0.35 : (running ? 0.17 : returning ? -0.11 : flinch > 0.1 ? -0.22 * flinch : 0);
 
     ctx.save();
     ctx.translate(cx, cy);
     ctx.scale(scale, scale);
 
-    // Clean oval ground shadow
+    // Crisp oval ground shadow
     ctx.save();
     ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
     ctx.beginPath();
-    ctx.ellipse(0, 26, ko ? 24 : 20, 6.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 27, ko ? 24 : 21, 7, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 
@@ -3129,205 +3401,122 @@
     ctx.translate(flinch > 0.05 ? -flinch * 7 : 0, bounce);
     ctx.rotate(lean);
 
-    const INK = '#0b1224';
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
+    // Check if modular HD .webp part sprites are loaded so every droid clearly shows its equipped parts!
+    const scrapCount = [optic, lArm, rArm, legs].filter(p => p && (p.rarity === 'Scrap' || (p.visual && p.visual.salvage))).length;
+    const chassisKey = scrapCount >= 2 ? 'chassis_scrap' : 'chassis_pro';
+    const imgLArm = lArm ? getPartAsset(lArm.id) : null;
+    const imgRArm = rArm ? getPartAsset(rArm.id) : null;
+    const imgLegs = legs ? getPartAsset(legs.id) : null;
+    const imgOptic = optic ? getPartAsset(optic.id) : null;
+    const imgChassis = getPartAsset(chassisKey);
 
-    const drawWeaponShape = (part, pri, acc, isBroken, ox, oy, swing) => {
-      ctx.save();
-      ctx.translate(ox, oy);
-      ctx.rotate(swing);
-      if (isBroken) {
-        ctx.fillStyle = '#334155';
-        ctx.strokeStyle = INK;
-        ctx.lineWidth = 2.4;
-        ctx.beginPath();
-        ctx.roundRect(-5, -5, 11, 10, 3);
-        ctx.fill();
-        ctx.stroke();
-        ctx.strokeStyle = '#fb7185';
-        ctx.lineWidth = 1.8;
-        ctx.beginPath();
-        ctx.moveTo(-3, -3); ctx.lineTo(3, 3);
-        ctx.moveTo(3, -3); ctx.lineTo(-3, 3);
-        ctx.stroke();
+    if (imgLArm && imgRArm && imgLegs && imgOptic && imgChassis) {
+      // Chunky GBA Chibi-Mecha rig using actual equipped modular part sprites!
+      const RIG = 0.29;
+      const drawChibiSprite = (img, ax, ay, pxFrac, pyFrac, partScale, rot) => {
+        const w = img.naturalWidth * RIG * partScale;
+        const h = img.naturalHeight * RIG * partScale;
+        ctx.save();
+        ctx.translate(ax, ay);
+        if (rot) ctx.rotate(rot);
+        ctx.shadowColor = 'rgba(11, 18, 36, 0.55)';
+        ctx.shadowBlur = 3;
+        ctx.shadowOffsetY = 1.5;
+        ctx.drawImage(img, -w * pxFrac, -h * pyFrac, w, h);
         ctx.restore();
-        return;
-      }
-
-      const act = (part && part.actionType) || 'melee';
-      const eff = (part && part.effect) || 'damage';
-
-      // Shoulder joint
-      ctx.fillStyle = pri;
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 2.6;
-      ctx.beginPath();
-      ctx.arc(0, 0, 6.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      if (eff === 'shield') {
-        // Compact riot shield
-        ctx.fillStyle = pri;
-        ctx.beginPath();
-        ctx.roundRect(1, -10, 11, 20, 4);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = acc;
-        ctx.fillRect(4, -5, 5, 10);
-      } else if (act === 'melee') {
-        // Punchy GBA energy blade / fist
-        ctx.fillStyle = '#1e293b';
-        ctx.beginPath();
-        ctx.roundRect(2, -4, 10, 8, 2);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = acc;
-        ctx.beginPath();
-        ctx.moveTo(11, -5);
-        ctx.lineTo(25, -1);
-        ctx.lineTo(11, 5);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-      } else {
-        // Compact blaster / cannon barrel
-        ctx.fillStyle = pri;
-        ctx.beginPath();
-        ctx.roundRect(2, -5.5, 16, 11, 3);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = '#1e293b';
-        ctx.fillRect(15, -3.5, 6, 7);
-        ctx.strokeRect(15, -3.5, 6, 7);
-        ctx.fillStyle = acc;
-        ctx.fillRect(6, -2.5, 6, 5);
-      }
-      ctx.restore();
-    };
-
-    // 1. Back Arm (Left Arm)
-    drawWeaponShape(lArm, lPri, lAcc, !!broken.lArm, -7, -2, -stride * 0.45 - 0.12);
-
-    // 2. Mini Legs / Drive
-    ctx.save();
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 2.6;
-    if (driveType.includes('tank') || driveType.includes('tread')) {
-      ctx.fillStyle = broken.legs ? '#334155' : legPri;
-      ctx.beginPath();
-      ctx.roundRect(-16, 10, 32, 14, 7);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#1e293b';
-      for (let w = -10; w <= 10; w += 10) {
-        ctx.beginPath();
-        ctx.arc(w, 17, 3.6, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    } else if (driveType.includes('hover') || driveType.includes('float')) {
-      // Hover thruster jet
-      if (!ko && !broken.legs) {
-        const flame = 6 + Math.sin(t * 28) * 3;
-        ctx.fillStyle = legAcc;
-        ctx.beginPath();
-        ctx.moveTo(-7, 19);
-        ctx.lineTo(0, 19 + flame);
-        ctx.lineTo(7, 19);
-        ctx.closePath();
-        ctx.fill();
-      }
-      ctx.fillStyle = broken.legs ? '#334155' : legPri;
-      ctx.beginPath();
-      ctx.moveTo(-13, 10);
-      ctx.lineTo(13, 10);
-      ctx.lineTo(9, 20);
-      ctx.lineTo(-9, 20);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    } else {
-      // Snappy bipedal GBA chibi legs
-      const legA = stride * 7;
-      const legB = -stride * 7;
-      const drawFoot = (fx, fy, shade) => {
-        ctx.fillStyle = broken.legs ? '#334155' : shade;
-        ctx.beginPath();
-        ctx.roundRect(fx - 5, fy - 7, 11, 13, 4);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = legAcc;
-        ctx.fillRect(fx - 3, fy + 2, 8, 3);
       };
-      drawFoot(-5 + legB, 18 - Math.max(0, -stride * 4), '#334155');
-      drawFoot(5 + legA, 18 - Math.max(0, stride * 4), legPri);
-    }
-    ctx.restore();
 
-    // 3. Compact Chibi Armored Torso
-    ctx.fillStyle = '#1e293b';
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 2.8;
-    ctx.beginPath();
-    ctx.roundRect(-12, -9, 24, 21, 6);
-    ctx.fill();
-    ctx.stroke();
+      const lStyle = (legs && legs.visual && legs.visual.style) || 'bipedal';
 
-    // Chest plate + team trim
-    ctx.fillStyle = headPri;
-    ctx.beginPath();
-    ctx.roundRect(-10, -7, 20, 12, 4);
-    ctx.fill();
-    ctx.stroke();
+      // 1. Back Arm (L-Arm) — equipped sprite or bare metallic exoskeleton
+      if (broken.lArm) {
+        drawExoArm(ctx, 6, -8, 0.52, t, 0.52, 1.1);
+      } else {
+        drawChibiSprite(imgLArm, 6, -8, 0.22, 0.24, 0.96, -0.14 - stride * 0.42);
+      }
 
-    // Glowing X-Core center gem
-    ctx.fillStyle = teamColor;
-    ctx.beginPath();
-    ctx.arc(2, -1, 3.6, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
+      // 2. Legs / Drive — equipped sprite or bare metallic exoskeleton
+      if (broken.legs) {
+        drawExoLegs(ctx, 0, 5, stride, running || returning ? 1 : 0, t, 0.56, 2.3);
+      } else if (lStyle === 'treads') {
+        drawChibiSprite(imgLegs, 0, 5, 0.50, 0.14, 1.02, 0);
+      } else if (lStyle === 'hover') {
+        drawChibiSprite(imgLegs, 0, 5 + Math.sin(t * 7 + phase) * 1.4, 0.50, 0.16, 0.98, running ? 0.14 : 0);
+      } else {
+        drawChibiSprite(imgLegs, 0, 4 + Math.abs(stride) * 1.5, 0.50, 0.10, 0.98, stride * 0.22);
+      }
 
-    // 4. Expressive Oversized Chibi Head / Optic
-    ctx.save();
-    ctx.translate(0, -18);
-    ctx.fillStyle = broken.optic ? '#334155' : headPri;
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 2.8;
-    ctx.beginPath();
-    ctx.roundRect(-13, -11, 26, 20, 7);
-    ctx.fill();
-    ctx.stroke();
+      // 3. Compact Chibi Chassis Core
+      drawChibiSprite(imgChassis, 0, -3, 0.50, 0.50, 0.88, 0);
 
-    // Helmet crest / fin
-    ctx.fillStyle = broken.optic ? '#475569' : headAcc;
-    ctx.beginPath();
-    ctx.moveTo(-4, -11);
-    ctx.lineTo(3, -18);
-    ctx.lineTo(9, -11);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Visor screen
-    ctx.fillStyle = '#091124';
-    ctx.beginPath();
-    ctx.roundRect(-3, -6, 15, 10, 3.5);
-    ctx.fill();
-    if (!ko && !broken.optic) {
-      ctx.fillStyle = headAcc;
+      // Team trim core dot on chest
+      ctx.fillStyle = teamColor;
+      ctx.strokeStyle = '#0b1224';
+      ctx.lineWidth = 1.4;
       ctx.beginPath();
-      ctx.roundRect(0, -3.5, 10, 4.5, 2);
+      ctx.arc(1.5, -4, 3.0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(6, -3, 3, 2);
-    }
-    ctx.restore();
+      ctx.stroke();
 
-    // 5. Front Arm (Right Arm)
-    drawWeaponShape(rArm, rPri, rAcc, !!broken.rArm, 8, -1, stride * 0.45 + 0.08);
+      // 4. Oversized Chibi Head / Optic — equipped sprite or bare skull exoskeleton
+      if (broken.optic) {
+        drawExoHead(ctx, 1, -14, 0.16, t, 0.62, 3.7);
+      } else {
+        drawChibiSprite(imgOptic, 1, -14, 0.50, 0.80, 1.12, Math.sin(t * 3 + phase) * 0.04);
+      }
+
+      // 5. Front Arm (R-Arm) — equipped sprite or bare metallic exoskeleton
+      if (broken.rArm) {
+        drawExoArm(ctx, -6, -6, 0.58, t, 0.56, 4.9);
+      } else {
+        drawChibiSprite(imgRArm, -6, -6, 0.20, 0.28, 1.02, 0.06 + stride * 0.44);
+      }
+    } else {
+      // Crisp procedural GBA fallback (if part sprites are still loading)
+      const headPri = (optic && optic.visual && optic.visual.primary) || '#e2e8f0';
+      const headAcc = (optic && optic.visual && optic.visual.accent) || mem.color || '#38bdf8';
+      const lPri = (lArm && lArm.visual && lArm.visual.primary) || headPri;
+      const lAcc = (lArm && lArm.visual && lArm.visual.accent) || headAcc;
+      const rPri = (rArm && rArm.visual && rArm.visual.primary) || headPri;
+      const rAcc = (rArm && rArm.visual && rArm.visual.accent) || headAcc;
+      const legPri = (legs && legs.visual && legs.visual.primary) || '#475569';
+      const legAcc = (legs && legs.visual && legs.visual.accent) || teamColor;
+      const INK = '#0b1224';
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+
+      if (broken.lArm) drawExoArm(ctx, -7, -2, 0.5, t, 0.5, 1.1);
+      else {
+        ctx.fillStyle = lPri; ctx.strokeStyle = INK; ctx.lineWidth = 2.4;
+        ctx.beginPath(); ctx.roundRect(-12, -6, 15, 9, 3); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = lAcc; ctx.fillRect(-10, -3, 5, 4);
+      }
+
+      if (broken.legs) drawExoLegs(ctx, 0, 8, stride, running || returning ? 1 : 0, t, 0.52, 2.3);
+      else {
+        ctx.fillStyle = legPri; ctx.strokeStyle = INK; ctx.lineWidth = 2.4;
+        ctx.beginPath(); ctx.roundRect(-10 + stride * 5, 10, 9, 13, 3); ctx.fill(); ctx.stroke();
+        ctx.beginPath(); ctx.roundRect(1 - stride * 5, 10, 9, 13, 3); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = legAcc; ctx.fillRect(-8 + stride * 5, 19, 6, 3);
+      }
+
+      ctx.fillStyle = headPri; ctx.strokeStyle = INK; ctx.lineWidth = 2.6;
+      ctx.beginPath(); ctx.roundRect(-11, -9, 22, 20, 6); ctx.fill(); ctx.stroke();
+
+      if (broken.optic) drawExoHead(ctx, 0, -14, 0.14, t, 0.62, 3.7);
+      else {
+        ctx.fillStyle = headPri; ctx.beginPath(); ctx.roundRect(-12, -28, 24, 19, 7); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#091124'; ctx.beginPath(); ctx.roundRect(-2, -23, 13, 9, 3); ctx.fill();
+        ctx.fillStyle = headAcc; ctx.fillRect(1, -21, 8, 4);
+      }
+
+      if (broken.rArm) drawExoArm(ctx, 7, -2, 0.55, t, 0.52, 4.9);
+      else {
+        ctx.fillStyle = rPri; ctx.strokeStyle = INK; ctx.lineWidth = 2.4;
+        ctx.beginPath(); ctx.roundRect(3, -5, 16, 10, 3); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = rAcc; ctx.fillRect(7, -2, 6, 4);
+      }
+    }
 
     // Shield bubble if active
     if (opts.shield > 0 && !ko) {

@@ -444,7 +444,7 @@
             }
             if (Math.random() < 0.52) {
               const dir = f.team === 'player' ? 1 : -1;
-              this.vfx.push({ kind: 'dust', x: f.x - dir * 20, y: f.y + 42, vx: -dir * (45 + Math.random() * 55), vy: -12 - Math.random() * 18, life: 0.30, maxLife: 0.30, r: 6 + Math.random() * 6 });
+              this.vfx.push({ kind: 'dust', x: f.x - dir * 18, y: f.y + 24, vx: -dir * (38 + Math.random() * 48), vy: -8 - Math.random() * 14, life: 0.34, maxLife: 0.34, r: 6 + Math.random() * 6 });
               if (Math.random() < 0.45) {
                 this.vfx.push({ kind: 'spark', x: f.x - dir * 16, y: f.y + 44, vx: -dir * (80 + Math.random() * 90), vy: -30 - Math.random() * 45, life: 0.20, maxLife: 0.20 });
               }
@@ -655,9 +655,27 @@
         });
       }
 
+      const attackerSnapParts = {};
+      ['optic', 'lArm', 'rArm', 'legs'].forEach((k) => {
+        attackerSnapParts[k] = { hp: attacker.parts[k].hp, maxHp: attacker.parts[k].maxHp };
+      });
+      const explosionPuffs = [];
+      for (let i = 0; i < 14; i++) {
+        const ang = (Math.PI * 2 * i) / 14 + (Math.random() - 0.5) * 0.4;
+        const dist = 10 + Math.random() * 54;
+        explosionPuffs.push({
+          dx: Math.cos(ang) * dist,
+          dy: Math.sin(ang) * dist,
+          r: 14 + Math.random() * 20,
+          delay: Math.random() * 0.14,
+          tone: i % 3 === 0 ? '#fef08a' : i % 3 === 1 ? '#fb923c' : '#64748b'
+        });
+      }
+
       this.gbaSeq = {
         attacker,
         target: displayTarget,
+        attackerSnapParts,
         slot,
         slotTitle,
         partId,
@@ -677,7 +695,8 @@
         impactApplied: false,
         breakPlayed: false,
         fastForward: false,
-        shards
+        shards,
+        explosionPuffs
       };
       this.renderCommandBar();
     }
@@ -850,42 +869,53 @@
       if (!seq) return;
       const effDt = dt * (seq.fastForward ? 2.4 : 1.0);
       seq.timer += effDt;
+      const isMelee = seq.weaponCat === 'melee';
+      const isSelfSupport = seq.outcome.kind === 'support' && seq.attacker === seq.target;
 
       if (seq.phase === 'wipeIn') {
         if (seq.timer >= seq.dur) {
           seq.phase = 'attacker';
           seq.timer = 0;
-          seq.dur = 0.78;
+          seq.dur = isMelee ? 0.48 : isSelfSupport ? 0.56 : 0.74;
         }
       } else if (seq.phase === 'attacker') {
-        if (!seq.lockPlayed && seq.timer >= 0.28) {
+        if (!seq.lockPlayed && seq.timer >= (isMelee ? 0.14 : 0.24)) {
           seq.lockPlayed = true;
           AUDIO.playSfx('lockon');
         }
-        if (!seq.firePlayed && seq.timer >= 0.48) {
+        if (!seq.firePlayed && seq.timer >= (isMelee ? 0.26 : 0.42)) {
           seq.firePlayed = true;
           if (seq.weaponCat === 'laser') AUDIO.playSfx('laser');
           else if (seq.weaponCat === 'missile') AUDIO.playSfx('missile');
           else if (seq.weaponCat === 'ballistic') AUDIO.playSfx('ranged');
           else if (seq.weaponCat === 'support') AUDIO.playSfx('support');
-          else AUDIO.playSfx('melee');
-          this.camera.shake = seq.isUlt ? 14 : 8;
+          else AUDIO.playSfx('charge');
+          this.camera.shake = seq.isUlt ? 12 : isMelee ? 5 : 8;
         }
+        if (seq.timer >= seq.dur) {
+          seq.phase = 'pan';
+          seq.timer = 0;
+          seq.dur = isSelfSupport ? 0.12 : isMelee ? 0.58 : 0.54;
+        }
+      } else if (seq.phase === 'pan') {
         if (seq.timer >= seq.dur) {
           seq.phase = 'defender';
           seq.timer = 0;
-          seq.dur = seq.outcome.partBroken ? 1.05 : (seq.outcome.kind === 'support' || seq.outcome.evaded ? 0.65 : 0.84);
+          seq.dur = seq.outcome.partBroken
+            ? 1.48
+            : (seq.outcome.kind === 'support' || seq.outcome.evaded ? 0.82 : 1.08);
         }
       } else if (seq.phase === 'defender') {
-        if (!seq.impactApplied && seq.timer >= 0.16) {
+        if (!seq.impactApplied && seq.timer >= 0.20) {
           seq.impactApplied = true;
+          if (isMelee) AUDIO.playSfx('melee');
           this.applyGbaOutcome(seq);
           if (seq.outcome.partBroken && !seq.breakPlayed) {
             seq.breakPlayed = true;
             this.camera.shake = 22;
             AUDIO.playSfx('explosion');
             AUDIO.playSfx('break');
-            this.triggerCallout('PART BROKEN!', '#fb7185', 0.85);
+            this.triggerCallout('PART BROKEN!', '#fb7185', 0.90);
           }
         }
         if (seq.timer >= seq.dur) {
@@ -1020,7 +1050,7 @@
           const opticId = f.partIds && f.partIds.optic ? f.partIds.optic : 'spark_optic';
           return `
             <div class="b-card" data-id="${f.id}">
-              <img class="b-bust" src="assets/parts/${opticId}.webp?v=8" alt="" loading="eager">
+              <img class="b-bust" src="assets/parts/${opticId}.webp?v=9" alt="" loading="eager">
               <div class="b-card-main">
                 <div class="b-card-top">
                   <span class="b-name">${f.name}</span>
@@ -1160,7 +1190,7 @@
         return `
           <button class="cmd-btn cmd-pos-${pos} type-${typeCls}" data-act="${slot}" data-pos="${pos}" ${disabled ? 'disabled' : ''} type="button">
             <span class="cmd-key-hint">${keyHint}</span>
-            <img class="cmd-thumb" src="assets/parts/${pid}.webp?v=8" alt="">
+            <img class="cmd-thumb" src="assets/parts/${pid}.webp?v=9" alt="">
             <div class="cmd-info">
               <span class="cmd-slot-tag">${slotLbl}</span>
               <strong>${p.def.actionName}</strong>
@@ -1271,96 +1301,139 @@
       ctx.scale(this.camera.zoom, this.camera.zoom);
       ctx.translate(-W / 2, -H / 2);
 
-      // 1. HD Steampunk-Sci-Fi Battlefield Backdrop
-      const bgImg = this.arena && this.arena.fieldAsset ? getAsset(this.arena.fieldAsset) : null;
-      if (bgImg) {
-        const ir = bgImg.naturalWidth / Math.max(1, bgImg.naturalHeight);
-        const cr = W / Math.max(1, H);
-        let sx = 0, sy = 0, sw = bgImg.naturalWidth, sh = bgImg.naturalHeight;
-        if (ir > cr) { sw = bgImg.naturalHeight * cr; sx = (bgImg.naturalWidth - sw) / 2; }
-        else { sh = bgImg.naturalWidth / cr; sy = (bgImg.naturalHeight - sh) / 2; }
-        ctx.drawImage(bgImg, sx, sy, sw, sh, 0, 0, W, H);
-      } else {
-        const g = ctx.createLinearGradient(0, 0, 0, H);
-        g.addColorStop(0, '#475569');
-        g.addColorStop(1, '#1e293b');
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, W, H);
-      }
+      // 1. Bright Sunlit 45-Degree Half Top-Down GBA Tiled Stadium Court (Sketch 1)
+      const cx = W * 0.5;
+      const linePulse = 0.72 + 0.28 * Math.sin(this.time * 5.2);
+      const courtTop = H * 0.13;
+      const courtBot = H * 0.93;
+      const courtH = courtBot - courtTop;
 
-      // 1b. Living Arena Atmosphere: Sweeping Stadium Spotlights / Sunlit God-Rays & Drifting Energy Motes
-      ctx.save();
-      for (let i = 0; i < 3; i++) {
-        const sweep = Math.sin(this.time * (0.45 + i * 0.17) + i * 2.1) * (W * 0.08);
-        const bx = W * (0.18 + i * 0.32) + sweep;
-        const beamGrad = ctx.createLinearGradient(bx, 0, bx + W * 0.16, H * 0.85);
-        beamGrad.addColorStop(0, i === 1 ? 'rgba(254, 249, 195, 0.18)' : 'rgba(56, 189, 248, 0.13)');
-        beamGrad.addColorStop(0.65, 'rgba(255, 255, 255, 0.04)');
-        beamGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-        ctx.fillStyle = beamGrad;
+      // Upper stadium dark-navy rim / stands
+      const topWallGrad = ctx.createLinearGradient(0, 0, 0, courtTop);
+      topWallGrad.addColorStop(0, '#1e293b');
+      topWallGrad.addColorStop(0.75, '#334155');
+      topWallGrad.addColorStop(1, '#475569');
+      ctx.fillStyle = topWallGrad;
+      ctx.fillRect(0, 0, W, courtTop);
+
+      // Stadium spectator bay trim panels along top wall
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, W, courtTop * 0.35);
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.32)';
+      ctx.lineWidth = 1.5;
+      for (let bx = 0; bx <= W; bx += Math.max(64, W / 10)) {
         ctx.beginPath();
-        ctx.moveTo(bx - W * 0.045, 0);
-        ctx.lineTo(bx + W * 0.045, 0);
-        ctx.lineTo(bx + W * 0.22, H * 0.92);
-        ctx.lineTo(bx + W * 0.04, H * 0.92);
-        ctx.closePath();
-        ctx.fill();
+        ctx.moveTo(bx, 0);
+        ctx.lineTo(bx, courtTop);
+        ctx.stroke();
       }
-      if (this.motes) {
-        this.motes.forEach((m) => {
-          const mx = ((m.x + this.time * m.spdX) % 1 + 1) % 1 * W;
-          const my = ((m.y + this.time * m.spdY) % 1 + 1) % 1 * H;
-          const ma = 0.28 + 0.32 * Math.sin(this.time * 3.4 + m.phase);
-          ctx.globalAlpha = ma;
-          ctx.fillStyle = m.hue;
-          ctx.beginPath();
-          ctx.arc(mx, my, m.r, 0, Math.PI * 2);
-          ctx.fill();
-        });
-        ctx.globalAlpha = 1;
+      // Crisp top stadium bumper rail
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(0, courtTop - 5, W, 5);
+      ctx.fillStyle = '#0b1224';
+      ctx.fillRect(0, courtTop, W, 2);
+
+      // Bright sunlit cool-grey tiled arena floor
+      const floorGrad = ctx.createLinearGradient(0, courtTop, 0, courtBot);
+      floorGrad.addColorStop(0, '#cbd5e1');
+      floorGrad.addColorStop(0.45, '#e2e8f0');
+      floorGrad.addColorStop(1, '#cbd5e1');
+      ctx.fillStyle = floorGrad;
+      ctx.fillRect(0, courtTop, W, courtH);
+
+      // Subtle sunlit center sheen
+      const sunGrad = ctx.createRadialGradient(cx, courtTop + courtH * 0.42, 10, cx, courtTop + courtH * 0.42, W * 0.55);
+      sunGrad.addColorStop(0, 'rgba(255, 255, 255, 0.42)');
+      sunGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = sunGrad;
+      ctx.fillRect(0, courtTop, W, courtH);
+
+      // Perspective 45-degree tiled grid lines
+      ctx.save();
+      ctx.strokeStyle = 'rgba(100, 116, 139, 0.28)';
+      ctx.lineWidth = 1.4;
+      const rows = 8;
+      for (let r = 1; r < rows; r++) {
+        const frac = r / rows;
+        const gy = courtTop + Math.pow(frac, 1.12) * courtH;
+        ctx.beginPath();
+        ctx.moveTo(0, gy);
+        ctx.lineTo(W, gy);
+        ctx.stroke();
+      }
+      const cols = 14;
+      for (let c = 0; c <= cols; c++) {
+        const tCol = (c / cols) - 0.5;
+        const topX = cx + tCol * W * 0.92;
+        const botX = cx + tCol * W * 1.16;
+        ctx.beginPath();
+        ctx.moveTo(topX, courtTop);
+        ctx.lineTo(botX, courtBot);
+        ctx.stroke();
       }
       ctx.restore();
 
-      // 2. Clean, Readable GBA Battle Court (Home Lines, Subtle Lane Guides, Center Action Line)
-      const cx = W * 0.5;
-      const linePulse = 0.68 + 0.32 * Math.sin(this.time * 5.2);
+      // Lower stadium curved rim wall
+      const botWallGrad = ctx.createLinearGradient(0, courtBot, 0, H);
+      botWallGrad.addColorStop(0, '#64748b');
+      botWallGrad.addColorStop(0.28, '#334155');
+      botWallGrad.addColorStop(1, '#0f172a');
+      ctx.fillStyle = botWallGrad;
+      ctx.fillRect(0, courtBot, W, H - courtBot);
+      ctx.fillStyle = '#0b1224';
+      ctx.fillRect(0, courtBot, W, 2.5);
 
-      // Subtle sunlit court brighten wash for crisp mini-droid readability
+      // 2. Glowing Cyan Left Court Box, Red Right Court Box, and Gold Center Action Line
+      const padTop = courtTop + courtH * 0.10;
+      const padBot = courtBot - courtH * 0.11;
+      const leftTopX = W * 0.08;
+      const leftBotX = W * 0.03;
+      const rightTopX = W * 0.92;
+      const rightBotX = W * 0.97;
+
       ctx.save();
-      const courtWash = ctx.createLinearGradient(0, H * 0.28, 0, H * 0.96);
-      courtWash.addColorStop(0, 'rgba(248, 250, 252, 0.08)');
-      courtWash.addColorStop(1, 'rgba(15, 23, 42, 0.16)');
-      ctx.fillStyle = courtWash;
-      ctx.fillRect(0, H * 0.28, W, H * 0.68);
-
-      // Crisp Left & Right Home Start Lines
-      const leftHome = this.playerTeam[0] ? this.playerTeam[0].homeX : W * 0.16;
-      const rightHome = this.enemyTeam[0] ? this.enemyTeam[0].homeX : W * 0.84;
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+      // Left (Player) glowing cyan perimeter
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.moveTo(cx - 2, padTop);
+      ctx.lineTo(leftTopX, padTop);
+      ctx.lineTo(leftBotX, padBot);
+      ctx.lineTo(cx - 2, padBot);
+      ctx.stroke();
+      ctx.strokeStyle = '#38bdf8';
       ctx.lineWidth = 3;
-      ctx.setLineDash([8, 6]);
-      ctx.beginPath();
-      ctx.moveTo(leftHome, H * 0.34);
-      ctx.lineTo(leftHome, H * 0.90);
+      ctx.stroke();
+      ctx.strokeStyle = '#e0f2fe';
+      ctx.lineWidth = 1.2;
       ctx.stroke();
 
-      ctx.strokeStyle = 'rgba(251, 113, 133, 0.55)';
+      // Right (Enemy) glowing red perimeter
+      ctx.strokeStyle = 'rgba(251, 113, 133, 0.35)';
+      ctx.lineWidth = 8;
       ctx.beginPath();
-      ctx.moveTo(rightHome, H * 0.34);
-      ctx.lineTo(rightHome, H * 0.90);
+      ctx.moveTo(cx + 2, padTop);
+      ctx.lineTo(rightTopX, padTop);
+      ctx.lineTo(rightBotX, padBot);
+      ctx.lineTo(cx + 2, padBot);
       ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.strokeStyle = '#fb7185';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.strokeStyle = '#ffe4e6';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
 
-      // Clean subtle lane tracks
+      // Subtle lane progress rails for each fighter
       const drawCleanLane = (f) => {
         const isPlayer = f.team === 'player';
-        const railColor = isPlayer ? '#38bdf8' : '#fb7185';
-        const endX = isPlayer ? cx - 34 : cx + 34;
+        const railColor = isPlayer ? '#0284c7' : '#e11d48';
+        const endX = isPlayer ? cx - 36 : cx + 36;
         const ry = f.homeY + 26;
         const isActive = f.phase === 'charging' || f.id === this.selectedTargetId;
 
-        ctx.strokeStyle = isActive ? hexToRgba(railColor, 0.45) : 'rgba(255,255,255,0.16)';
-        ctx.lineWidth = isActive ? 5 : 2.5;
+        ctx.strokeStyle = isActive ? hexToRgba(railColor, 0.38) : 'rgba(51, 65, 85, 0.16)';
+        ctx.lineWidth = isActive ? 4.5 : 2;
         ctx.lineCap = 'round';
         ctx.beginPath();
         ctx.moveTo(f.homeX, ry);
@@ -1378,17 +1451,17 @@
       this.playerTeam.forEach(drawCleanLane);
       this.enemyTeam.forEach(drawCleanLane);
 
-      // Crisp Glowing CENTER ACTION LINE
-      const lg = ctx.createLinearGradient(cx, H * 0.28, cx, H * 0.94);
-      lg.addColorStop(0, 'rgba(56, 189, 248, 0)');
-      lg.addColorStop(0.2, 'rgba(56, 189, 248, ' + (0.78 * linePulse) + ')');
-      lg.addColorStop(0.5, 'rgba(250, 204, 21, ' + (0.95 * linePulse) + ')');
-      lg.addColorStop(0.8, 'rgba(56, 189, 248, ' + (0.85 * linePulse) + ')');
-      lg.addColorStop(1, 'rgba(56, 189, 248, 0)');
-      ctx.fillStyle = lg;
-      ctx.fillRect(cx - 4, H * 0.28, 8, H * 0.66);
-      ctx.fillStyle = 'rgba(255,255,255,0.92)';
-      ctx.fillRect(cx - 1.2, H * 0.30, 2.4, H * 0.60);
+      // Vertical Glowing Gold CENTER ACTION LINE
+      const goldGlow = ctx.createLinearGradient(cx - 12, 0, cx + 12, 0);
+      goldGlow.addColorStop(0, 'rgba(250, 204, 21, 0)');
+      goldGlow.addColorStop(0.5, 'rgba(250, 204, 21, ' + (0.62 * linePulse) + ')');
+      goldGlow.addColorStop(1, 'rgba(250, 204, 21, 0)');
+      ctx.fillStyle = goldGlow;
+      ctx.fillRect(cx - 12, courtTop, 24, courtH);
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(cx - 2.4, courtTop, 4.8, courtH);
+      ctx.fillStyle = '#fef9c3';
+      ctx.fillRect(cx - 1, courtTop, 2, courtH);
       ctx.restore();
 
       // 2b. Compact Mini-Droid Speed Afterimages
@@ -1693,68 +1766,276 @@
       ctx.restore();
     }
 
-    drawPartArmorStrip(ctx, W, H, seq, drainProgress) {
-      const target = seq.target;
-      const out = seq.outcome;
-      const slots = [
-        { k: 'optic', lbl: 'HEAD' },
-        { k: 'lArm', lbl: 'L-ARM' },
-        { k: 'rArm', lbl: 'R-ARM' },
-        { k: 'legs', lbl: 'LEGS' }
+    // =========================================================================
+    // v9 MODERN HD GBA BATTLE STADIUM & 4-PHASE PANNING CAMERA CUTOVER
+    // Matches Sketch 2B + Jordi's exact spec:
+    //   1) Start on Attacker's side (aim/fire ranged OR sprint forward melee)
+    //   2) Smooth horizontal camera pan across wide sunlit GBA stadium
+    //   3) Defender impact: glowing cyan crosshair, damage points, knockback,
+    //      smooth HD/LA/RA/LG part-HP bar drop, and explosion -> bare exoskeleton!
+    //   4) Clean cut back to the half top-down running field.
+    // =========================================================================
+    drawGbaStageBackground(ctx, W, H, worldW, camX, time) {
+      const horizonY = H * 0.54;
+
+      // 1. Bright blue GBA sky gradient
+      const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
+      skyGrad.addColorStop(0, '#0ea5e9');
+      skyGrad.addColorStop(0.55, '#38bdf8');
+      skyGrad.addColorStop(1, '#bae6fd');
+      ctx.fillStyle = skyGrad;
+      ctx.fillRect(0, 0, W, horizonY);
+
+      // Soft cel-shaded GBA clouds (subtle parallax)
+      ctx.save();
+      const cloudShift = -camX * 0.16;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+      const clouds = [
+        [0.10, 0.36, 56], [0.22, 0.31, 42], [0.38, 0.38, 64],
+        [0.56, 0.33, 52], [0.74, 0.37, 60], [0.92, 0.32, 48],
+        [1.12, 0.36, 58], [1.30, 0.33, 46]
       ];
+      clouds.forEach(([fx, fy, r]) => {
+        const cx = fx * W + cloudShift;
+        const cy = fy * H;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r * 0.55, 0, Math.PI * 2);
+        ctx.arc(cx + r * 0.42, cy - r * 0.15, r * 0.46, 0, Math.PI * 2);
+        ctx.arc(cx + r * 0.85, cy + r * 0.04, r * 0.42, 0, Math.PI * 2);
+        ctx.arc(cx - r * 0.38, cy + r * 0.08, r * 0.38, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.restore();
+
+      // 2. Curved GBA Stadium Stands & Upper Rim (mid parallax)
+      const standTop = H * 0.37;
+      const standShift = -camX * 0.45;
+      ctx.save();
+      const standGrad = ctx.createLinearGradient(0, standTop, 0, horizonY);
+      standGrad.addColorStop(0, '#cbd5e1');
+      standGrad.addColorStop(0.22, '#94a3b8');
+      standGrad.addColorStop(1, '#475569');
+      ctx.fillStyle = standGrad;
+      ctx.fillRect(0, standTop, W, horizonY - standTop);
+
+      // Horizontal tiered seating lines
+      ctx.strokeStyle = 'rgba(30, 41, 59, 0.32)';
+      ctx.lineWidth = 2;
+      for (let tier = 1; tier <= 4; tier++) {
+        const ty = standTop + ((horizonY - standTop) * tier) / 5;
+        ctx.beginPath();
+        ctx.moveTo(0, ty);
+        ctx.lineTo(W, ty);
+        ctx.stroke();
+      }
+      // Vertical stadium concrete pillars scrolling with parallax
+      const pillarSpacing = 115;
+      const startPillar = Math.floor(-standShift / pillarSpacing) - 1;
+      for (let i = startPillar; i < startPillar + Math.ceil(W / pillarSpacing) + 3; i++) {
+        const px = i * pillarSpacing + standShift;
+        ctx.fillStyle = '#e2e8f0';
+        ctx.fillRect(px - 5, standTop, 10, horizonY - standTop);
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(px - 5, standTop, 10, horizonY - standTop);
+      }
+      // Crisp top roof lip & stadium railing
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillRect(0, standTop - 6, W, 8);
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(0, standTop + 2, W, 2.5);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(0, horizonY - 8, W, 8);
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(0, horizonY - 8, W, 2);
+      ctx.fillRect(0, horizonY - 1, W, 2.5);
+      ctx.restore();
+
+      // 3. Sunlit Light-Grey Tiled GBA Stadium Floor (1:1 world scroll!)
+      const floorGrad = ctx.createLinearGradient(0, horizonY, 0, H);
+      floorGrad.addColorStop(0, '#cbd5e1');
+      floorGrad.addColorStop(0.35, '#e2e8f0');
+      floorGrad.addColorStop(1, '#cbd5e1');
+      ctx.fillStyle = floorGrad;
+      ctx.fillRect(0, horizonY, W, H - horizonY);
+
+      // Perspective tiled floor lines scrolling cleanly with camX
+      ctx.save();
+      ctx.strokeStyle = 'rgba(100, 116, 139, 0.34)';
+      ctx.lineWidth = 1.6;
+      const floorH = H - horizonY;
+      for (let r = 1; r <= 5; r++) {
+        const frac = r / 5;
+        const gy = horizonY + Math.pow(frac, 1.38) * floorH;
+        ctx.beginPath();
+        ctx.moveTo(0, gy);
+        ctx.lineTo(W, gy);
+        ctx.stroke();
+      }
+      // World-anchored vertical perspective tile seams so camera pan is crystal-clear!
+      const tileW = 110;
+      const centerWorldX = worldW * 0.5;
+      for (let wx = -tileW * 2; wx <= worldW + tileW * 2; wx += tileW) {
+        const topX = wx - camX;
+        const botX = topX + (wx - (camX + W * 0.5)) * 0.42;
+        if (Math.max(topX, botX) < -80 || Math.min(topX, botX) > W + 80) continue;
+        ctx.beginPath();
+        ctx.moveTo(topX, horizonY);
+        ctx.lineTo(botX, H);
+        ctx.stroke();
+      }
+      // Subtle center stadium gold stripe on the floor
+      const midTopX = centerWorldX - camX;
+      const midBotX = midTopX + (centerWorldX - (camX + W * 0.5)) * 0.42;
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.55)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(midTopX, horizonY);
+      ctx.lineTo(midBotX, H);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    drawGbaArmorPanel(ctx, x, y, panelW, fighter, snapParts, hitSlot, drainP, isHitSide, nameTag) {
+      const slots = [
+        { k: 'optic', lbl: 'HD' },
+        { k: 'lArm', lbl: 'LA' },
+        { k: 'rArm', lbl: 'RA' },
+        { k: 'legs', lbl: 'LG' }
+      ];
+      const rowH = 15;
       const pad = 10;
-      const stripW = Math.min(W - pad * 2, 460);
-      const x0 = (W - stripW) / 2;
-      const y0 = H - 56;
-      const cellW = (stripW - 18) / 4;
+      const panelH = pad * 2 + 16 + slots.length * rowH;
 
       ctx.save();
-      ctx.fillStyle = 'rgba(7, 16, 36, 0.92)';
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 2;
+      // Classic GBA dark-navy double-bordered HUD panel (Sketch 2B)
+      ctx.fillStyle = 'rgba(9, 22, 46, 0.94)';
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 2.6;
       ctx.beginPath();
-      ctx.roundRect(x0 - 6, y0 - 8, stripW + 12, 52, 10);
+      ctx.roundRect(x, y, panelW, panelH, 8);
       ctx.fill();
       ctx.stroke();
 
+      ctx.strokeStyle = '#0b1224';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.roundRect(x + 2.5, y + 2.5, panelW - 5, panelH - 5, 6);
+      ctx.stroke();
+
+      // Unit name header
+      ctx.font = '900 10px system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillStyle = fighter.team === 'player' ? '#38bdf8' : '#fb7185';
+      ctx.fillText((nameTag || fighter.name).toUpperCase(), x + pad, y + pad + 8);
+
+      // 4 part bars: HD / LA / RA / LG
       slots.forEach((s, i) => {
-        const cx = x0 + i * (cellW + 6);
-        const snap = out.snapParts[s.k] || { hp: target.parts[s.k].hp, maxHp: target.parts[s.k].maxHp };
-        const isHit = out.kind === 'damage' && !out.evaded && out.hitSlot === s.k;
-        const curHp = isHit
-          ? Math.round(snap.hp + (target.parts[s.k].hp - snap.hp) * drainProgress)
-          : target.parts[s.k].hp;
+        const ry = y + pad + 18 + i * rowH;
+        const snap = (snapParts && snapParts[s.k]) || { hp: fighter.parts[s.k].hp, maxHp: fighter.parts[s.k].maxHp };
+        const finalHp = fighter.parts[s.k].hp;
+        const isHitBar = isHitSide && hitSlot === s.k;
+        const dispHp = isHitBar
+          ? Math.max(0, Math.round(snap.hp + (finalHp - snap.hp) * drainP))
+          : (isHitSide ? finalHp : snap.hp);
         const maxHp = Math.max(1, snap.maxHp);
-        const pct = Math.max(0, Math.min(1, curHp / maxHp));
-        const broken = curHp <= 0;
+        const pct = Math.max(0, Math.min(1, dispHp / maxHp));
+        const prePct = Math.max(0, Math.min(1, snap.hp / maxHp));
+        const broken = dispHp <= 0;
 
-        ctx.fillStyle = isHit ? 'rgba(244, 63, 94, 0.25)' : 'rgba(15, 34, 68, 0.85)';
-        ctx.strokeStyle = broken ? '#fb7185' : isHit ? '#facc15' : 'rgba(56, 189, 248, 0.35)';
-        ctx.lineWidth = isHit ? 2 : 1.2;
-        ctx.beginPath();
-        ctx.roundRect(cx, y0, cellW, 36, 6);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.font = '900 9.5px system-ui';
+        ctx.font = '900 11px ui-monospace, SFMono-Regular, Menlo, monospace';
         ctx.textAlign = 'left';
-        ctx.fillStyle = broken ? '#fda4af' : isHit ? '#fef08a' : '#bae6fd';
-        ctx.fillText(s.lbl, cx + 6, y0 + 13);
+        ctx.fillStyle = broken ? '#fb7185' : isHitBar ? '#fde047' : '#ffffff';
+        ctx.fillText(s.lbl, x + pad, ry + 8);
 
-        ctx.textAlign = 'right';
-        ctx.fillStyle = broken ? '#fb7185' : '#ffffff';
-        ctx.fillText(broken ? 'BRK' : `${curHp}`, cx + cellW - 6, y0 + 13);
+        const bx = x + pad + 24;
+        const bw = panelW - pad * 2 - 24;
+        const bh = 9;
 
-        const bx = cx + 6, by = y0 + 21, bw = cellW - 12, bh = 8;
-        ctx.fillStyle = 'rgba(255,255,255,0.14)';
-        ctx.fillRect(bx, by, bw, bh);
-        if (isHit && snap.hp > curHp) {
+        // Track
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.95)';
+        ctx.fillRect(bx, ry, bw, bh);
+        ctx.strokeStyle = isHitBar ? '#facc15' : 'rgba(148, 163, 184, 0.35)';
+        ctx.lineWidth = isHitBar ? 1.5 : 1;
+        ctx.strokeRect(bx, ry, bw, bh);
+
+        // Classic GBA yellow/white drain trail when dropping HP!
+        if (isHitBar && prePct > pct) {
           ctx.fillStyle = '#fde047';
-          ctx.fillRect(bx, by, bw * Math.max(0, Math.min(1, snap.hp / maxHp)), bh);
+          ctx.fillRect(bx + 1, ry + 1, (bw - 2) * prePct, bh - 2);
         }
-        ctx.fillStyle = broken ? '#ef4444' : pct > 0.45 ? '#38bdf8' : pct > 0.2 ? '#f59e0b' : '#f43f5e';
-        ctx.fillRect(bx, by, bw * pct, bh);
+
+        // Fill color: green/cyan/amber/red like Sketch 2B
+        let fillCol = '#22c55e';
+        if (broken) fillCol = '#ef4444';
+        else if (s.k === 'rArm' || s.k === 'legs') fillCol = pct > 0.35 ? '#0ea5e9' : '#f59e0b';
+        else if (pct <= 0.3) fillCol = '#ef4444';
+        else if (pct <= 0.6) fillCol = '#f59e0b';
+        else fillCol = '#65a30d';
+
+        ctx.fillStyle = fillCol;
+        ctx.fillRect(bx + 1, ry + 1, Math.max(0, (bw - 2) * pct), bh - 2);
       });
+
+      ctx.restore();
+    }
+
+    drawGbaDialogueBox(ctx, W, H, lineText, accent) {
+      const margin = Math.max(12, W * 0.025);
+      const boxH = Math.max(54, Math.min(72, H * 0.145));
+      const boxW = W - margin * 2;
+      const bx = margin;
+      const by = H - boxH - 10;
+
+      ctx.save();
+      ctx.fillStyle = 'rgba(7, 20, 46, 0.96)';
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, boxW, boxH, 9);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.roundRect(bx + 4, by + 4, boxW - 8, boxH - 8, 6);
+      ctx.stroke();
+
+      ctx.font = '900 ' + Math.round(Math.max(14, Math.min(22, W * 0.022))) + 'px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = accent || '#ffffff';
+      ctx.fillText(lineText, bx + 20, by + boxH * 0.52);
+      ctx.restore();
+    }
+
+    drawGbaCrosshair(ctx, x, y, t, color) {
+      ctx.save();
+      ctx.translate(x, y);
+      const pulse = 1 + Math.sin(t * 28) * 0.08;
+      const r = 30 * pulse;
+      ctx.strokeStyle = color || '#38bdf8';
+      ctx.lineWidth = 4;
+      ctx.shadowColor = color || '#38bdf8';
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Cross ticks extending out (matching Sketch 2B glowing cyan reticle)
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * (r - 12), Math.sin(a) * (r - 12));
+        ctx.lineTo(Math.cos(a) * (r + 18), Math.sin(a) * (r + 18));
+        ctx.stroke();
+      }
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.stroke();
       ctx.restore();
     }
 
@@ -1764,13 +2045,17 @@
       const t = Math.max(0, Math.min(1, seq.timer / Math.max(0.01, seq.dur)));
       const dir = seq.attacker.team === 'player' ? 1 : -1;
       const accent = seq.color;
+      const out = seq.outcome;
+      const isMelee = seq.weaponCat === 'melee';
+      const isSupport = out.kind === 'support';
+      const isSelfSupport = isSupport && seq.attacker === seq.target;
 
       // ==================== WIPE IN / WIPE OUT (Crisp GBA Diagonal Cutover) ====================
       if (seq.phase === 'wipeIn' || seq.phase === 'wipeOut') {
         const p = seq.phase === 'wipeIn' ? t : 1 - t;
         ctx.save();
-        ctx.fillStyle = '#050b18';
-        const bandW = W * 1.35 * p;
+        ctx.fillStyle = '#07142e';
+        const bandW = W * 1.38 * p;
         ctx.beginPath();
         ctx.moveTo(-W * 0.2, 0);
         ctx.lineTo(-W * 0.2 + bandW, 0);
@@ -1796,291 +2081,461 @@
       const shY = (Math.random() - 0.5) * this.camera.shake * 0.85;
       ctx.translate(shX, shY);
 
-      const bgColors = {
-        laser: ['#061938', '#0284c7'],
-        ballistic: ['#241108', '#c2410c'],
-        missile: ['#29100a', '#ea580c'],
-        melee: ['#260918', '#be123c'],
-        support: ['#05241b', '#059669']
-      };
-      const [c1, c2] = bgColors[seq.weaponCat] || ['#091730', '#1d4ed8'];
-      const bg = ctx.createLinearGradient(0, 0, W, H);
-      bg.addColorStop(0, c1);
-      bg.addColorStop(1, c2);
-      ctx.fillStyle = bg;
-      ctx.fillRect(-20, -20, W + 40, H + 40);
+      // Wide GBA Stadium World Coordinates
+      const worldW = W * 2.2;
+      const maxCamX = worldW - W;
+      const stageY = H * 0.60;
+      const unitScale = Math.max(1.22, Math.min(2.05, Math.min(W / 440, H / 260)));
 
-      ctx.fillStyle = 'rgba(255,255,255,0.07)';
-      ctx.beginPath();
-      ctx.moveTo(0, H * 0.14);
-      ctx.lineTo(W, H * 0.02);
-      ctx.lineTo(W, H * 0.80);
-      ctx.lineTo(0, H * 0.92);
-      ctx.closePath();
-      ctx.fill();
+      // Player side is ALWAYS on the left, Enemy side ALWAYS on the right (Sketch 2B!)
+      const leftUnitX = W * 0.42;
+      const rightUnitX = worldW - W * 0.42;
+      const atkStartWorldX = seq.attacker.team === 'player' ? leftUnitX : rightUnitX;
+      const defWorldX = seq.target.team === 'player' ? leftUnitX : rightUnitX;
+      const startCamX = seq.attacker.team === 'player' ? 0 : maxCamX;
+      const endCamX = seq.target.team === 'player' ? 0 : maxCamX;
 
-      this.drawSpeedlines(ctx, W, H, accent, seq.phase === 'attacker' ? dir : -dir, this.time, 36);
-
-      ctx.fillStyle = '#050b18';
-      ctx.fillRect(-20, -20, W + 40, 34);
-      ctx.fillRect(-20, H - 14, W + 40, 34);
-
-      const heroScale = Math.max(1.45, Math.min(2.35, Math.min(W / 215, H / 185)));
-
-      // ==================== SHOT 1: HIGH-DETAIL ATTACKER CUTOVER ====================
+      // Compute smooth horizontal camera pan across phases
+      let camX = startCamX;
       if (seq.phase === 'attacker') {
-        const slideIn = 1 - Math.pow(1 - Math.min(1, t * 3.2), 3);
-        const firing = t >= 0.56;
-        const fireT = firing ? Math.min(1, (t - 0.56) / 0.44) : 0;
-        const recoil = firing ? -dir * Math.sin(fireT * Math.PI) * 26 : 0;
-        const lunge = firing && seq.weaponCat === 'melee' ? dir * Math.sin(fireT * Math.PI) * 70 : 0;
+        camX = startCamX;
+      } else if (seq.phase === 'pan') {
+        const ease = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+        camX = startCamX + (endCamX - startCamX) * ease;
+      } else if (seq.phase === 'defender') {
+        camX = endCamX;
+      }
 
-        const atkX = (dir === 1 ? W * 0.36 : W * 0.64) - dir * (1 - slideIn) * 140 + recoil + lunge;
-        const atkY = H * 0.55;
+      // 1. Draw Bright Sunlit GBA Stadium Stage scrolling with camX
+      this.drawGbaStageBackground(ctx, W, H, worldW, camX, this.time);
 
-        const gg = ctx.createRadialGradient(atkX, atkY + 65, 10, atkX, atkY + 65, 150);
-        gg.addColorStop(0, hexToRgba(accent, 0.48));
-        gg.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = gg;
-        ctx.beginPath();
-        ctx.ellipse(atkX, atkY + 65, 150, 36, 0, 0, Math.PI * 2);
-        ctx.fill();
+      // Compute Attacker world position & pose
+      const meleeEngageX = defWorldX - dir * (118 * (unitScale / 1.6));
+      let atkWorldX = atkStartWorldX;
+      let atkAnimState = 'idle';
+      let atkAimP = 0;
+      let atkFireP = 0;
 
-        const atkAnimState = firing ? (seq.weaponCat === 'melee' ? 'melee' : 'fire') : 'aim';
-        const atkBroken = {
-          optic: seq.attacker.parts.optic.hp <= 0,
-          lArm: seq.attacker.parts.lArm.hp <= 0,
-          rArm: seq.attacker.parts.rArm.hp <= 0,
-          legs: seq.attacker.parts.legs.hp <= 0
-        };
+      if (seq.phase === 'attacker') {
+        if (isMelee) {
+          if (t < 0.36) {
+            atkAnimState = 'aim';
+            atkAimP = t / 0.36;
+          } else {
+            const sp = (t - 0.36) / 0.64;
+            atkAnimState = 'charge';
+            atkWorldX = atkStartWorldX + dir * (W * 0.24 * sp);
+          }
+        } else if (isSupport) {
+          atkAnimState = 'aim';
+          atkAimP = Math.min(1, t * 1.4);
+        } else {
+          if (t < 0.54) {
+            atkAnimState = 'aim';
+            atkAimP = Math.min(1, t / 0.54);
+          } else {
+            atkAnimState = 'fire';
+            atkFireP = (t - 0.54) / 0.46;
+          }
+        }
+      } else if (seq.phase === 'pan') {
+        if (isMelee) {
+          const runStart = atkStartWorldX + dir * (W * 0.24);
+          atkWorldX = runStart + (meleeEngageX - runStart) * t;
+          atkAnimState = 'charge';
+        } else {
+          atkWorldX = atkStartWorldX;
+          atkAnimState = 'fire';
+          atkFireP = 1;
+        }
+      } else if (seq.phase === 'defender') {
+        if (isMelee) {
+          atkWorldX = meleeEngageX;
+          atkAnimState = t < 0.16 ? 'aim' : 'melee';
+          atkAimP = Math.min(1, t / 0.16);
+          atkFireP = Math.max(0, Math.min(1, (t - 0.14) / 0.42));
+        } else {
+          atkWorldX = atkStartWorldX;
+          atkAnimState = 'idle';
+        }
+      }
 
-        drawDroid(ctx, atkX, atkY, heroScale, seq.attacker.partIds, {
+      // Compute Defender pose, broken parts (pre-impact vs post-impact!), and hit-part target offset
+      const impactMoment = seq.phase === 'defender' && seq.timer >= 0.20;
+      const hitT = impactMoment ? Math.min(1, (seq.timer - 0.20) / Math.max(0.01, seq.dur - 0.20)) : 0;
+
+      const defBroken = {
+        optic: (out.snapParts.optic && out.snapParts.optic.hp <= 0) || (impactMoment && seq.target.parts.optic.hp <= 0),
+        lArm: (out.snapParts.lArm && out.snapParts.lArm.hp <= 0) || (impactMoment && seq.target.parts.lArm.hp <= 0),
+        rArm: (out.snapParts.rArm && out.snapParts.rArm.hp <= 0) || (impactMoment && seq.target.parts.rArm.hp <= 0),
+        legs: (out.snapParts.legs && out.snapParts.legs.hp <= 0) || (impactMoment && seq.target.parts.legs.hp <= 0)
+      };
+      const atkBroken = {
+        optic: seq.attacker.parts.optic.hp <= 0,
+        lArm: seq.attacker.parts.lArm.hp <= 0,
+        rArm: seq.attacker.parts.rArm.hp <= 0,
+        legs: seq.attacker.parts.legs.hp <= 0
+      };
+
+      let defShiftX = 0;
+      let defShiftY = 0;
+      let defFlinch = 0;
+      let defHitFlash = 0;
+      if (impactMoment) {
+        if (out.evaded) {
+          // Crisp GBA evade hop!
+          defShiftX = dir * Math.sin(Math.min(1, hitT * 2.2) * Math.PI) * 52;
+          defShiftY = -Math.sin(Math.min(1, hitT * 2.2) * Math.PI) * 28;
+        } else if (out.kind === 'damage') {
+          const knock = Math.exp(-hitT * 5.2);
+          defShiftX = dir * 24 * knock + (hitT < 0.14 ? (Math.random() - 0.5) * 14 : 0);
+          defFlinch = Math.max(0, 1 - hitT * 2.1);
+          defHitFlash = hitT < 0.24 ? (1 - hitT / 0.24) : 0;
+        }
+      }
+
+      const defScreenX = defWorldX - camX + defShiftX;
+      const defScreenY = stageY + defShiftY;
+      const atkScreenX = atkWorldX - camX;
+      const atkScreenY = stageY;
+
+      // Hit-part local offsets on the defender for crosshair + explosion
+      const defFacing = seq.target.team === 'player' ? 1 : -1;
+      const partOffsets = {
+        optic: { dx: 0, dy: -40 * unitScale },
+        lArm: { dx: defFacing * 24 * unitScale, dy: -12 * unitScale },
+        rArm: { dx: -defFacing * 24 * unitScale, dy: -8 * unitScale },
+        legs: { dx: 0, dy: 28 * unitScale }
+      };
+      const hitOff = partOffsets[out.hitSlot] || partOffsets.optic;
+      const targetPartX = defScreenX + hitOff.dx;
+      const targetPartY = defScreenY + hitOff.dy;
+
+      // Speedlines when sprinting in melee or firing ultimate
+      if ((isMelee && (seq.phase === 'pan' || (seq.phase === 'attacker' && t > 0.36))) || (seq.isUlt && seq.phase === 'attacker' && t > 0.45)) {
+        this.drawSpeedlines(ctx, W, H, accent, dir, this.time, 22);
+      }
+
+      // 2. Draw Defender (if visible in current viewport)
+      if (!isSelfSupport && defScreenX > -180 && defScreenX < W + 180) {
+        drawDroid(ctx, defScreenX, defScreenY, unitScale, seq.target.partIds, {
+          memoryId: seq.target.memoryId,
+          facing: defFacing,
+          team: seq.target.team,
+          time: this.time,
+          animState: impactMoment && out.kind === 'damage' && !out.evaded ? (seq.target.ko ? 'ko' : 'hit') : 'idle',
+          flinch: defFlinch,
+          hitFlash: defHitFlash,
+          broken: defBroken,
+          brokenParts: defBroken,
+          ko: impactMoment && seq.target.ko,
+          shield: seq.target.shield
+        });
+      }
+
+      // 3. Draw Attacker (if visible in current viewport)
+      if (atkScreenX > -180 && atkScreenX < W + 180) {
+        // Sprinting dust puffs behind melee charger!
+        if (isMelee && atkAnimState === 'charge') {
+          ctx.save();
+          for (let d = 0; d < 4; d++) {
+            const dp = ((this.time * 4.5 + d * 0.25) % 1);
+            ctx.fillStyle = 'rgba(241, 245, 249, ' + (0.78 * (1 - dp)) + ')';
+            ctx.beginPath();
+            ctx.arc(atkScreenX - dir * (28 + dp * 68), atkScreenY + 42 * unitScale * 0.65 - dp * 14, 10 + dp * 14, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+
+        drawDroid(ctx, atkScreenX, atkScreenY, unitScale, seq.attacker.partIds, {
           memoryId: seq.attacker.memoryId,
           facing: dir,
           team: seq.attacker.team,
           time: this.time,
           animState: atkAnimState,
           aimSlot: seq.slot,
-          aimAngle: -0.14,
-          aimProgress: Math.min(1, t * 1.8),
+          aimProgress: atkAimP,
+          fireProgress: atkFireP,
+          aimAngle: -0.10,
           broken: atkBroken,
           brokenParts: atkBroken,
-          attackAnim: {
-            type: seq.weaponCat === 'melee' ? 'melee' : seq.weaponCat === 'support' ? 'support' : 'ranged',
-            phase: firing ? 'strike' : 'windup',
-            t: firing ? fireT : Math.min(1, t * 1.8),
-            slot: seq.slot
-          },
+          shield: seq.attacker.shield,
           overdriveReady: seq.isUlt
         });
 
-        // Weapon Part HUD Ring + Lock-On Indicator
-        const hudX = dir === 1 ? W * 0.74 : W * 0.26;
-        const hudY = H * 0.47;
-        const ringR = Math.min(W, H) * 0.19;
-
-        ctx.save();
-        ctx.translate(hudX, hudY);
-        ctx.strokeStyle = hexToRgba(accent, 0.85);
-        ctx.lineWidth = 3.5;
-        ctx.setLineDash([16, 10]);
-        ctx.rotate(this.time * 3.8);
-        ctx.beginPath();
-        ctx.arc(0, 0, ringR, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-
-        const pImg = getPartAsset(seq.partId);
-        if (pImg && !seq.isGuard) {
-          const sz = ringR * 1.42 * (0.85 + 0.15 * slideIn);
-          ctx.drawImage(pImg, hudX - sz / 2, hudY - sz / 2, sz, sz);
-        }
-
-        if (firing) {
-          const srcX = atkX + dir * 72;
-          const srcY = atkY - 12;
-          const edgeX = dir === 1 ? W + 30 : -30;
+        // Crisp GBA muzzle blast star right when ranged fires (matching Sketch 2B!)
+        if (!isMelee && !isSupport && seq.phase === 'attacker' && t >= 0.54) {
+          const fp = (t - 0.54) / 0.46;
+          const mx = atkScreenX + dir * (62 * unitScale);
+          const my = atkScreenY - 12 * unitScale;
           ctx.save();
-          if (seq.weaponCat === 'laser' || seq.isUlt) {
-            const bw = (seq.isUlt ? 54 : 34) * (1 - fireT * 0.35);
-            ctx.strokeStyle = accent;
-            ctx.lineWidth = bw;
-            ctx.lineCap = 'round';
-            ctx.beginPath();
-            ctx.moveTo(srcX, srcY);
-            ctx.lineTo(srcX + (edgeX - srcX) * Math.min(1, fireT * 2.2), srcY);
-            ctx.stroke();
-            ctx.strokeStyle = '#ffffff';
-            ctx.lineWidth = bw * 0.42;
-            ctx.stroke();
-          } else if (seq.weaponCat === 'melee') {
-            ctx.translate(srcX + dir * 24, srcY);
-            ctx.scale(dir, 1);
-            ctx.strokeStyle = accent;
-            ctx.lineWidth = 22 * (1 - fireT * 0.4);
-            ctx.lineCap = 'round';
-            ctx.beginPath();
-            ctx.arc(-20, 0, 110, -1.1, -1.1 + 2.2 * Math.min(1, fireT * 1.8));
-            ctx.stroke();
-            ctx.strokeStyle = '#ffffff';
-            ctx.lineWidth = 9 * (1 - fireT * 0.4);
-            ctx.stroke();
-          } else if (seq.weaponCat === 'support') {
-            const rr = 30 + fireT * 130;
-            ctx.strokeStyle = accent;
-            ctx.lineWidth = 8 * (1 - fireT * 0.6);
-            ctx.beginPath();
-            ctx.arc(atkX, atkY - 10, rr, 0, Math.PI * 2);
-            ctx.stroke();
-          } else {
-            for (let k = 0; k < 4; k++) {
-              const kt = Math.max(0, Math.min(1, (fireT - k * 0.08) * 2.1));
-              const bx = srcX + (edgeX - srcX) * kt;
-              const by = srcY + (k - 1.5) * 18;
-              ctx.strokeStyle = '#fb923c';
-              ctx.lineWidth = 10;
-              ctx.lineCap = 'round';
-              ctx.beginPath();
-              ctx.moveTo(bx - dir * 68, by);
-              ctx.lineTo(bx, by);
-              ctx.stroke();
-              ctx.strokeStyle = '#ffffff';
-              ctx.lineWidth = 4;
-              ctx.stroke();
-            }
-          }
+          ctx.translate(mx, my);
+          ctx.scale(dir, 1);
+          const starScale = Math.max(0.2, 1 - fp * 0.55);
+          ctx.fillStyle = '#fef08a';
+          ctx.strokeStyle = '#ea580c';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(-8, 0);
+          ctx.lineTo(14 * starScale, -26 * starScale);
+          ctx.lineTo(22 * starScale, -8 * starScale);
+          ctx.lineTo(96 * starScale, 0);
+          ctx.lineTo(22 * starScale, 8 * starScale);
+          ctx.lineTo(14 * starScale, 26 * starScale);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(10 * starScale, 0, 11 * starScale, 0, Math.PI * 2);
+          ctx.fill();
           ctx.restore();
         }
-
-        this.drawGbaBanner(ctx, W, H, seq.moveName.toUpperCase(), `${seq.attacker.name.toUpperCase()} // ${seq.slotTitle}`, accent, H * 0.87);
       }
 
-      // ==================== SHOT 2: HIGH-DETAIL DEFENDER IMPACT & PART-BREAK ====================
-      else if (seq.phase === 'defender') {
-        const out = seq.outcome;
-        const tgtDir = seq.target.team === 'player' ? 1 : -1;
-        const hitMoment = t >= 0.16;
-        const hitT = hitMoment ? Math.min(1, (t - 0.16) / 0.84) : 0;
-        const dodgeOff = out.evaded && hitMoment ? -dir * Math.sin(hitT * Math.PI) * 95 : 0;
-        const flinchOff = !out.evaded && out.kind === 'damage' && hitMoment ? dir * Math.sin(Math.min(1, hitT * 2.6) * Math.PI) * 32 : 0;
-
-        const defX = W * 0.50 + dodgeOff + flinchOff;
-        const defY = H * 0.48;
-
-        if (t < 0.09) {
-          ctx.fillStyle = 'rgba(255,255,255,' + ((1 - t / 0.09) * 0.72) + ')';
-          ctx.fillRect(-20, -20, W + 40, H + 40);
+      // 4. Flying Ranged Projectile / Energy Beam / Missiles tracked across the Stadium!
+      if (!isMelee && !isSupport) {
+        const muzzleWorldX = atkStartWorldX + dir * (64 * unitScale);
+        const targetWorldX = defWorldX + hitOff.dx;
+        let projProgress = -1;
+        if (seq.phase === 'attacker' && t >= 0.54) {
+          projProgress = ((t - 0.54) / 0.46) * 0.16;
+        } else if (seq.phase === 'pan') {
+          projProgress = 0.16 + t * 0.68;
+        } else if (seq.phase === 'defender' && seq.timer < 0.22) {
+          projProgress = 0.84 + (seq.timer / 0.22) * 0.16;
         }
 
-        const defBroken = {
-          optic: seq.target.parts.optic.hp <= 0,
-          lArm: seq.target.parts.lArm.hp <= 0,
-          rArm: seq.target.parts.rArm.hp <= 0,
-          legs: seq.target.parts.legs.hp <= 0
-        };
-
-        drawDroid(ctx, defX, defY, heroScale * 1.04, seq.target.partIds, {
-          memoryId: seq.target.memoryId,
-          facing: tgtDir,
-          team: seq.target.team,
-          time: this.time,
-          animState: !out.evaded && out.kind === 'damage' && hitMoment ? 'hit' : 'idle',
-          flinch: !out.evaded && out.kind === 'damage' && hitMoment ? Math.max(0, 1 - hitT * 1.4) : 0,
-          hitFlash: !out.evaded && out.kind === 'damage' && hitMoment && hitT < 0.35 ? 1 - hitT / 0.35 : 0,
-          broken: defBroken,
-          brokenParts: defBroken,
-          shield: seq.target.shield
-        });
-
-        if (hitMoment && out.kind === 'damage' && !out.evaded) {
+        if (projProgress >= 0) {
+          const px = muzzleWorldX + (targetWorldX - muzzleWorldX) * projProgress - camX;
+          const py = stageY - 12 * unitScale + (hitOff.dy + 12 * unitScale) * Math.max(0, (projProgress - 0.5) * 2);
           ctx.save();
-          if (seq.weaponCat === 'melee') {
-            const sp = Math.min(1, hitT * 2.5);
-            ctx.translate(defX, defY - 12);
-            ctx.rotate(dir * -0.55);
-            ctx.strokeStyle = accent;
-            ctx.lineWidth = 22 * (1 - hitT * 0.55);
+          if (seq.weaponCat === 'laser' || seq.isUlt) {
+            const beamLen = seq.isUlt ? 240 : 170;
+            const bGrad = ctx.createLinearGradient(px - dir * beamLen, py, px + dir * 24, py);
+            bGrad.addColorStop(0, 'rgba(255,255,255,0)');
+            bGrad.addColorStop(0.55, accent);
+            bGrad.addColorStop(1, '#ffffff');
+            ctx.strokeStyle = bGrad;
+            ctx.lineWidth = seq.isUlt ? 26 : 16;
             ctx.lineCap = 'round';
             ctx.beginPath();
-            ctx.moveTo(-140, -85);
-            ctx.lineTo(-140 + 280 * sp, -85 + 170 * sp);
+            ctx.moveTo(px - dir * beamLen, py);
+            ctx.lineTo(px + dir * 18, py);
             ctx.stroke();
             ctx.strokeStyle = '#ffffff';
-            ctx.lineWidth = 9 * (1 - hitT * 0.55);
+            ctx.lineWidth = seq.isUlt ? 10 : 6;
             ctx.stroke();
+          } else if (seq.weaponCat === 'missile') {
+            [-24, 0, 24].forEach((offY, mi) => {
+              const my = py + offY + Math.sin(projProgress * 14 + mi * 2) * 8;
+              const mx = px - dir * mi * 22;
+              ctx.strokeStyle = 'rgba(241, 245, 249, 0.72)';
+              ctx.lineWidth = 5;
+              ctx.beginPath();
+              ctx.moveTo(mx - dir * 56, my);
+              ctx.lineTo(mx, my);
+              ctx.stroke();
+              ctx.fillStyle = '#fb923c';
+              ctx.strokeStyle = '#0b1224';
+              ctx.lineWidth = 2.4;
+              ctx.beginPath();
+              ctx.roundRect(mx - 14, my - 6, 28, 12, 5);
+              ctx.fill();
+              ctx.stroke();
+            });
           } else {
-            const blastR = 26 + hitT * 125;
-            const eg = ctx.createRadialGradient(defX, defY - 12, 4, defX, defY - 12, blastR);
-            eg.addColorStop(0, '#ffffff');
-            eg.addColorStop(0.35, '#fef08a');
-            eg.addColorStop(0.7, accent);
-            eg.addColorStop(1, 'rgba(0,0,0,0)');
-            ctx.globalAlpha = Math.max(0, 1 - hitT * 0.9);
-            ctx.fillStyle = eg;
-            ctx.beginPath();
-            ctx.arc(defX, defY - 12, blastR, 0, Math.PI * 2);
-            ctx.fill();
-          }
-          for (let s = 0; s < 14; s++) {
-            const ang = (s / 14) * Math.PI * 2 + hitT * 2.5;
-            const dist = 22 + hitT * 165;
-            ctx.globalAlpha = Math.max(0, 1 - hitT);
-            ctx.fillStyle = s % 2 === 0 ? '#fef08a' : accent;
-            ctx.beginPath();
-            ctx.arc(defX + Math.cos(ang) * dist, defY - 12 + Math.sin(ang) * dist, 5.5, 0, Math.PI * 2);
-            ctx.fill();
-          }
-          ctx.restore();
-        } else if (hitMoment && out.kind === 'support') {
-          ctx.save();
-          ctx.strokeStyle = accent;
-          ctx.lineWidth = 8 * (1 - hitT * 0.6);
-          ctx.beginPath();
-          ctx.arc(defX, defY - 8, 42 + hitT * 90, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.restore();
-        }
-
-        if (out.partBroken && hitMoment) {
-          ctx.save();
-          seq.shards.forEach((sh) => {
-            const sx = defX + sh.vx * hitT * 0.85;
-            const sy = defY - 10 + sh.vy * hitT * 0.85 + 220 * hitT * hitT;
-            ctx.save();
-            ctx.translate(sx, sy);
-            ctx.rotate(sh.rot + sh.vrot * hitT);
-            ctx.globalAlpha = Math.max(0, 1 - hitT * 0.95);
-            ctx.fillStyle = sh.color;
+            // Crisp GBA solar/plasma energy shot (Sketch 2B!)
+            ctx.fillStyle = '#f97316';
             ctx.strokeStyle = '#0b1224';
-            ctx.lineWidth = 2;
+            ctx.lineWidth = 2.4;
             ctx.beginPath();
-            ctx.moveTo(-sh.size * 0.6, -sh.size * 0.4);
-            ctx.lineTo(sh.size * 0.7, -sh.size * 0.1);
-            ctx.lineTo(0, sh.size * 0.6);
+            ctx.moveTo(px + dir * 32, py);
+            ctx.lineTo(px - dir * 48, py - 11);
+            ctx.lineTo(px - dir * 36, py);
+            ctx.lineTo(px - dir * 48, py + 11);
             ctx.closePath();
             ctx.fill();
             ctx.stroke();
-            ctx.restore();
-          });
+            ctx.fillStyle = '#fef08a';
+            ctx.beginPath();
+            ctx.ellipse(px + dir * 4, py, 20, 6, 0, 0, Math.PI * 2);
+            ctx.fill();
+          }
           ctx.restore();
         }
+      }
 
-        if (hitMoment) {
-          const hitLbl = out.hitSlot === 'optic' ? 'HEAD' : out.hitSlot === 'lArm' ? 'LEFT ARM' : out.hitSlot === 'rArm' ? 'RIGHT ARM' : 'LEGS';
-          if (out.kind === 'support') {
-            this.drawGbaBanner(ctx, W, H, out.effect === 'shield' ? `+${out.amt} SHIELD` : out.effect === 'heal' ? `+${out.amt} REPAIR` : seq.moveName.toUpperCase(), seq.target.name.toUpperCase(), '#10b981', H * 0.16);
-          } else if (out.evaded) {
-            this.drawGbaBanner(ctx, W, H, 'EVADED!', `${seq.target.name.toUpperCase()} DODGED`, '#e2e8f0', H * 0.16);
-          } else if (out.partBroken) {
-            this.drawGbaBanner(ctx, W, H, `${hitLbl} DESTROYED!`, `-${out.dmg} DMG · PART BREAK`, '#fb7185', H * 0.16);
-          } else {
-            this.drawGbaBanner(ctx, W, H, `-${out.dmg} DMG${out.isCrit ? ' CRIT!' : ''}`, `${seq.target.name.toUpperCase()} // ${hitLbl}`, out.isCrit ? '#facc15' : accent, H * 0.16);
+      // 5. Glowing Cyan GBA Targeting Crosshair on Target Part right before & at impact!
+      if (seq.phase === 'defender' && !isSupport && seq.timer < 0.34) {
+        this.drawGbaCrosshair(ctx, targetPartX, targetPartY, this.time, '#38bdf8');
+      }
+
+      // 6. Impact VFX: Hit Flash, Sparks, Melee Slash, Damage Points, and Part-Break Explosion!
+      if (impactMoment) {
+        if (isSupport) {
+          const sx = isSelfSupport ? atkScreenX : defScreenX;
+          ctx.save();
+          ctx.strokeStyle = '#10b981';
+          ctx.lineWidth = 5;
+          ctx.globalAlpha = Math.max(0, 1 - hitT);
+          ctx.beginPath();
+          ctx.ellipse(sx, stageY + 12, 48 + hitT * 70, 18 + hitT * 24, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        } else if (!out.evaded) {
+          // Brief white/red GBA hit-flash
+          if (hitT < 0.16) {
+            ctx.fillStyle = out.partBroken ? 'rgba(254, 202, 202, 0.48)' : 'rgba(255, 255, 255, 0.36)';
+            ctx.fillRect(0, 0, W, H);
+          }
+          // Crisp melee slash arc across defender
+          if (isMelee && hitT < 0.38) {
+            ctx.save();
+            ctx.globalAlpha = 1 - hitT / 0.38;
+            ctx.strokeStyle = accent;
+            ctx.lineWidth = 14;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(targetPartX - dir * 56, targetPartY - 52);
+            ctx.quadraticCurveTo(targetPartX + dir * 18, targetPartY, targetPartX + dir * 64, targetPartY + 54);
+            ctx.stroke();
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 5;
+            ctx.stroke();
+            ctx.restore();
+          }
+          // Impact spark burst
+          if (hitT < 0.45) {
+            const sp = hitT / 0.45;
+            ctx.save();
+            ctx.globalAlpha = 1 - sp;
+            for (let i = 0; i < 10; i++) {
+              const ang = (i * Math.PI * 2) / 10 + 0.3;
+              const r1 = 10 + sp * 36;
+              const r2 = 28 + sp * 78;
+              ctx.strokeStyle = i % 2 === 0 ? '#fef08a' : '#ffffff';
+              ctx.lineWidth = 3.2;
+              ctx.beginPath();
+              ctx.moveTo(targetPartX + Math.cos(ang) * r1, targetPartY + Math.sin(ang) * r1);
+              ctx.lineTo(targetPartX + Math.cos(ang) * r2, targetPartY + Math.sin(ang) * r2);
+              ctx.stroke();
+            }
+            ctx.restore();
+          }
+
+          // PART DESTRUCTION: Multi-puff GBA Explosion + Smoke + Flying Armor Shards centered on destroyed part!
+          if (out.partBroken) {
+            ctx.save();
+            (seq.explosionPuffs || []).forEach((pf) => {
+              const pt = Math.max(0, Math.min(1, (hitT - pf.delay) / 0.72));
+              if (pt <= 0 || pt >= 1) return;
+              ctx.globalAlpha = (1 - pt) * 0.92;
+              ctx.fillStyle = pt < 0.4 ? pf.tone : '#475569';
+              ctx.strokeStyle = '#0b1224';
+              ctx.lineWidth = 2;
+              ctx.beginPath();
+              ctx.arc(targetPartX + pf.dx * pt, targetPartY + pf.dy * pt - pt * 18, pf.r * (0.6 + pt * 0.95), 0, Math.PI * 2);
+              ctx.fill();
+              ctx.stroke();
+            });
+            seq.shards.forEach((sh) => {
+              const sx = targetPartX + sh.vx * hitT * 0.72;
+              const sy = targetPartY + sh.vy * hitT * 0.72 + 240 * hitT * hitT;
+              ctx.save();
+              ctx.translate(sx, sy);
+              ctx.rotate(sh.rot + sh.vrot * hitT);
+              ctx.globalAlpha = Math.max(0, 1 - hitT * 0.95);
+              ctx.fillStyle = sh.color;
+              ctx.strokeStyle = '#0b1224';
+              ctx.lineWidth = 2;
+              ctx.beginPath();
+              ctx.moveTo(-sh.size * 0.6, -sh.size * 0.4);
+              ctx.lineTo(sh.size * 0.7, -sh.size * 0.1);
+              ctx.lineTo(0, sh.size * 0.6);
+              ctx.closePath();
+              ctx.fill();
+              ctx.stroke();
+              ctx.restore();
+            });
+            ctx.restore();
           }
         }
 
-        const drainP = hitMoment ? Math.min(1, hitT * 1.65) : 0;
-        this.drawPartArmorStrip(ctx, W, H, seq, drainP);
+        // Bold floating GBA Damage Points / MISS / SHIELD popup!
+        const popY = targetPartY - 46 - Math.min(34, hitT * 52);
+        let popTxt = '';
+        let popCol = '#ffffff';
+        if (isSupport) {
+          popTxt = out.effect === 'shield' ? '+' + out.amt + ' SHIELD' : out.effect === 'heal' ? '+' + out.amt + ' HP' : seq.moveName.toUpperCase();
+          popCol = '#4ade80';
+        } else if (out.evaded) {
+          popTxt = 'MISS!';
+          popCol = '#e2e8f0';
+        } else if (out.shieldAbsorbed > 0 && out.dmg <= 0) {
+          popTxt = 'GUARD!';
+          popCol = '#38bdf8';
+        } else {
+          popTxt = (out.isCrit ? 'CRIT! ' : '') + '-' + out.dmg;
+          popCol = out.partBroken ? '#fb7185' : out.isCrit ? '#fde047' : '#ffffff';
+        }
+        ctx.save();
+        ctx.font = '900 ' + Math.round(Math.max(24, Math.min(38, W * 0.036))) + 'px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = '#0b1224';
+        ctx.strokeText(popTxt, defScreenX, popY);
+        ctx.fillStyle = popCol;
+        ctx.fillText(popTxt, defScreenX, popY);
+        ctx.restore();
       }
+
+      // 7. Top-Left (Player) & Top-Right (Enemy) Classic GBA HD/LA/RA/LG Armor Panels (Sketch 2B!)
+      const drainP = impactMoment ? Math.min(1, hitT * 1.85) : 0;
+      const panelW = Math.max(150, Math.min(230, W * 0.25));
+      const playerUnit = seq.attacker.team === 'player' ? seq.attacker : seq.target;
+      const enemyUnit = seq.attacker.team === 'enemy' ? seq.attacker : seq.target;
+      const playerSnap = seq.attacker.team === 'player' ? seq.attackerSnapParts : out.snapParts;
+      const enemySnap = seq.attacker.team === 'enemy' ? seq.attackerSnapParts : out.snapParts;
+      const playerIsDef = !isSupport && seq.target.team === 'player';
+      const enemyIsDef = !isSupport && seq.target.team === 'enemy';
+
+      if (playerUnit) {
+        this.drawGbaArmorPanel(ctx, 14, 12, panelW, playerUnit, playerSnap, out.hitSlot, drainP, playerIsDef && impactMoment, playerUnit.name);
+      }
+      if (enemyUnit && enemyUnit !== playerUnit) {
+        this.drawGbaArmorPanel(ctx, W - panelW - 14, 12, panelW, enemyUnit, enemySnap, out.hitSlot, drainP, enemyIsDef && impactMoment, enemyUnit.name);
+      }
+
+      // 8. Classic Dark-Navy GBA Battle Dialogue Box along the Bottom (Sketch 2B!)
+      const slotName = out.hitSlot === 'optic' ? 'HEAD' : out.hitSlot === 'lArm' ? 'L-ARM' : out.hitSlot === 'rArm' ? 'R-ARM' : 'LEGS';
+      const tgtUpper = seq.target.name.toUpperCase();
+      const atkUpper = seq.attacker.name.toUpperCase();
+      const mvUpper = seq.moveName.toUpperCase();
+      let boxText = '';
+      let boxAccent = '#ffffff';
+      if (impactMoment && out.partBroken) {
+        boxText = seq.target.ko
+          ? tgtUpper + "'s " + slotName + ' DESTROYED! UNIT KO!'
+          : tgtUpper + "'s " + slotName + ' DESTROYED!';
+        boxAccent = '#fda4af';
+      } else if (impactMoment && out.evaded) {
+        boxText = tgtUpper + ' dodged ' + mvUpper + '!';
+        boxAccent = '#e2e8f0';
+      } else if (impactMoment && isSupport) {
+        boxText = atkUpper + ' activates ' + mvUpper + '!';
+        boxAccent = '#86efac';
+      } else if (impactMoment) {
+        boxText = tgtUpper + "'s " + slotName + ' takes ' + out.dmg + ' DMG!' + (out.isCrit ? ' CRITICAL!' : '');
+        boxAccent = out.isCrit ? '#fde047' : '#ffffff';
+      } else {
+        const verb = isMelee ? 'charges with' : isSupport ? 'activates' : 'fires';
+        boxText = atkUpper + ' ' + verb + ' ' + mvUpper + '!';
+        boxAccent = '#ffffff';
+      }
+      this.drawGbaDialogueBox(ctx, W, H, boxText, boxAccent);
 
       ctx.restore();
     }
