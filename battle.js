@@ -6,6 +6,12 @@
      Support shield/repair rings, Overdrive cut-in banner, & target flinch/sparks
    ========================================================================== */
 (function (global) {
+  function hexToRgba(hex, alpha) {
+    const h = (hex || '#38bdf8').replace('#', '');
+    const n = parseInt(h.length === 3 ? h.split('').map(c => c + c).join('') : h, 16);
+    return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + alpha + ')';
+  }
+
   const { XPARTS_BY_ID: XPART_BY_ID, XMEMORIES: MEMORY_BY_ID, ARENAS, SET_SKILLS, XPARTS } = global.XD_DATA;
   const ELEMENT_ADV = { volt: 'viper', viper: 'phantom', phantom: 'bastion', bastion: 'volt' };
   const { drawDroid, drawBodySilhouette, getAsset, getPartAsset } = global.XD_RENDER;
@@ -35,6 +41,17 @@
       this.camera = { zoom: 1, tx: 0, ty: 0, targetZoom: 1, targetTx: 0, targetTy: 0, shake: 0 };
       this.vfx = [];
       this.floaties = [];
+      this.afterimages = [];
+      this.callout = null;
+      this.motes = Array.from({ length: 28 }, (_, i) => ({
+        x: (i * 0.371) % 1,
+        y: (i * 0.619) % 1,
+        r: 1.5 + (i % 4) * 0.85,
+        spdX: (i % 2 === 0 ? 1 : -1) * (0.008 + (i % 5) * 0.003),
+        spdY: -(0.012 + (i % 4) * 0.005),
+        hue: i % 3 === 0 ? '#38bdf8' : i % 3 === 1 ? '#fef08a' : '#fb923c',
+        phase: i * 0.7
+      }));
       this.cutin = null;
       this.gbaSeq = null;
       this.result = null;
@@ -194,6 +211,10 @@
         flinch: 0,
         phase: 'idle',
         progress: 0,
+        aimTimer: 0,
+        aimDur: 0.44,
+        afterimageCd: 0,
+        phaseOffset: idx * 1.45 + (team === 'enemy' ? 2.1 : 0),
         pendingAction: null,
         attackState: null,
         homeX: 0,
@@ -219,9 +240,9 @@
       this.syncCanvasSize();
       const W = this.el.canvas.width;
       const H = this.el.canvas.height;
-      const pYs = this.playerTeam.length === 1 ? [H * 0.54] : this.playerTeam.length === 2 ? [H * 0.38, H * 0.69] : [H * 0.24, H * 0.50, H * 0.76];
-      const eYs = this.enemyTeam.length === 1 ? [H * 0.54] : this.enemyTeam.length === 2 ? [H * 0.38, H * 0.69] : [H * 0.24, H * 0.50, H * 0.76];
-      const sidePad = W < 520 ? 0.17 : 0.19;
+      const pYs = this.playerTeam.length === 1 ? [H * 0.62] : this.playerTeam.length === 2 ? [H * 0.49, H * 0.73] : [H * 0.40, H * 0.59, H * 0.78];
+      const eYs = this.enemyTeam.length === 1 ? [H * 0.62] : this.enemyTeam.length === 2 ? [H * 0.49, H * 0.73] : [H * 0.40, H * 0.59, H * 0.78];
+      const sidePad = W < 520 ? 0.19 : 0.22;
 
       this.playerTeam.forEach((f, i) => {
         f.homeX = W * sidePad;
@@ -253,6 +274,10 @@
 
     log(msg) {
       this.el.log.textContent = msg;
+    }
+
+    triggerCallout(text, color = '#38bdf8', dur = 0.62) {
+      this.callout = { text, color, life: dur, maxLife: dur };
     }
 
     onCanvasTap(ev) {
@@ -320,8 +345,17 @@
         fl.y -= 28 * dt;
         return fl.life > 0;
       });
+      this.afterimages = (this.afterimages || []).filter((a) => {
+        a.life -= dt;
+        return a.life > 0;
+      });
+      if (this.callout) {
+        this.callout.life -= rawDt;
+        if (this.callout.life <= 0) this.callout = null;
+      }
 
       const someoneActing = !!this.gbaSeq || this.allFighters.some((f) => !f.ko && f.phase === 'executing');
+      const aimingFighter = this.allFighters.find((f) => !f.ko && f.phase === 'aiming');
       const atbMode = (this.game.state.settings && this.game.state.settings.atbMode) || 'wait';
       const waitingForPlayer = !!(this.pendingFighter && atbMode === 'wait');
 
@@ -331,9 +365,25 @@
         this.advanceAttackState(f, dt);
       });
 
-      // Advance ATB & Center-Line Running
-      if (!waitingForPlayer && !someoneActing && !this.result) {
-        const centerLineX = this.el.canvas.width * 0.5;
+      // Advance On-Arena Weapon Aiming & Laser Lock-On before GBA Cut-In
+      if (aimingFighter && !this.gbaSeq && !this.result) {
+        const W = this.el.canvas.width;
+        const H = this.el.canvas.height;
+        aimingFighter.aimTimer += dt;
+        this.camera.targetZoom = 1.11;
+        this.camera.targetTx = (W * 0.5 - aimingFighter.x) * 0.16;
+        this.camera.targetTy = (H * 0.58 - aimingFighter.y) * 0.12;
+        if (aimingFighter.aimTimer >= aimingFighter.aimDur) {
+          this.triggerCallout('STRIKE!', '#facc15', 0.52);
+          this.beginAttackSequence(aimingFighter);
+        }
+      } else if (!waitingForPlayer && !someoneActing && !this.result) {
+        // Advance ATB & Center-Line Running
+        const W = this.el.canvas.width;
+        const H = this.el.canvas.height;
+        const centerLineX = W * 0.5;
+        let activeMover = null;
+
         for (const f of this.allFighters) {
           if (f.ko) continue;
 
@@ -345,32 +395,74 @@
               if (this.pendingFighter && atbMode === 'wait') break;
             }
           } else if (f.phase === 'charging') {
-            const runSpeed = 0.72 + (this.getEffectiveSpd(f) / 140);
+            activeMover = f;
+            const runSpeed = 0.78 + (this.getEffectiveSpd(f) / 140);
             f.progress = Math.min(1, f.progress + dt * runSpeed);
-            const targetX = f.team === 'player' ? centerLineX - 42 : centerLineX + 42;
+            const targetX = f.team === 'player' ? centerLineX - 48 : centerLineX + 48;
             f.x = f.homeX + (targetX - f.homeX) * f.progress;
             f.y = f.homeY + Math.sin(this.time * 24) * 2.5;
-            if (Math.random() < 0.35) {
+            f.afterimageCd -= dt;
+            if (f.afterimageCd <= 0) {
+              f.afterimageCd = 0.055;
+              this.afterimages.push({
+                x: f.x, y: f.y, partIds: f.partIds, memoryId: f.memoryId,
+                facing: f.team === 'player' ? 1 : -1, team: f.team,
+                animState: 'charge', time: this.time, life: 0.22, maxLife: 0.22
+              });
+            }
+            if (Math.random() < 0.52) {
               const dir = f.team === 'player' ? 1 : -1;
-              this.vfx.push({ kind: 'dust', x: f.x - dir * 18, y: f.y + 34, vx: -dir * (35 + Math.random() * 45), vy: -10 - Math.random() * 16, life: 0.28, maxLife: 0.28, r: 5 + Math.random() * 5 });
+              this.vfx.push({ kind: 'dust', x: f.x - dir * 20, y: f.y + 42, vx: -dir * (45 + Math.random() * 55), vy: -12 - Math.random() * 18, life: 0.30, maxLife: 0.30, r: 6 + Math.random() * 6 });
+              if (Math.random() < 0.45) {
+                this.vfx.push({ kind: 'spark', x: f.x - dir * 16, y: f.y + 44, vx: -dir * (80 + Math.random() * 90), vy: -30 - Math.random() * 45, life: 0.20, maxLife: 0.20 });
+              }
             }
             if (f.progress >= 1) {
-              this.beginAttackSequence(f);
+              f.phase = 'aiming';
+              f.aimTimer = 0;
+              f.aimDur = 0.44;
+              AUDIO.playSfx('lockon');
+              this.triggerCallout('LOCK-ON!', f.team === 'player' ? '#38bdf8' : '#fb7185', 0.55);
               break;
             }
           } else if (f.phase === 'returning') {
-            const backSpeed = 0.90 + (this.getEffectiveSpd(f) / 140);
+            activeMover = activeMover || f;
+            const backSpeed = 0.96 + (this.getEffectiveSpd(f) / 140);
             f.progress = Math.max(0, f.progress - dt * backSpeed);
-            const targetX = f.team === 'player' ? centerLineX - 42 : centerLineX + 42;
+            const targetX = f.team === 'player' ? centerLineX - 48 : centerLineX + 48;
             f.x = f.homeX + (targetX - f.homeX) * f.progress;
             f.y = f.homeY;
+            f.afterimageCd -= dt;
+            if (f.afterimageCd <= 0) {
+              f.afterimageCd = 0.07;
+              this.afterimages.push({
+                x: f.x, y: f.y, partIds: f.partIds, memoryId: f.memoryId,
+                facing: f.team === 'player' ? 1 : -1, team: f.team,
+                animState: 'cooldown', time: this.time, life: 0.16, maxLife: 0.16
+              });
+            }
             if (f.progress <= 0) {
               f.phase = 'idle';
               f.atb = 0;
               f.x = f.homeX;
               f.y = f.homeY;
+              // Landing dust puff!
+              for (let d = 0; d < 4; d++) {
+                this.vfx.push({ kind: 'dust', x: f.x + (d - 1.5) * 14, y: f.y + 44, vx: (d - 1.5) * 28, vy: -14 - Math.random() * 12, life: 0.28, maxLife: 0.28, r: 6 + Math.random() * 4 });
+              }
             }
           }
+        }
+
+        // Dynamic anime camera smoothly tracks charging droid or returns to wide establishing view
+        if (activeMover && activeMover.phase === 'charging') {
+          this.camera.targetZoom = 1.07;
+          this.camera.targetTx = (W * 0.5 - activeMover.x) * 0.14;
+          this.camera.targetTy = (H * 0.58 - activeMover.y) * 0.08;
+        } else {
+          this.camera.targetZoom = 1;
+          this.camera.targetTx = 0;
+          this.camera.targetTy = 0;
         }
       }
 
@@ -397,6 +489,7 @@
       f.pendingAction = action;
       f.phase = 'charging';
       f.progress = 0;
+      this.triggerCallout('CHARGE!', f.team === 'player' ? '#38bdf8' : '#f97316', 0.52);
       this.log(`${f.name} charges toward the Clash Line!`);
       this.renderCommandBar();
     }
@@ -755,6 +848,7 @@
             this.camera.shake = 22;
             AUDIO.playSfx('explosion');
             AUDIO.playSfx('break');
+            this.triggerCallout('PART BROKEN!', '#fb7185', 0.85);
           }
         }
       } else if (seq.phase === 'damage') {
@@ -1079,44 +1173,191 @@
         ctx.fillRect(0, 0, W, H);
       }
 
-      // 2. Sleek Glowing Cyan Anime Energy Clash Line (North Star #2)
-      const cx = W * 0.5;
-      const linePulse = 0.65 + 0.35 * Math.sin(this.time * 5.5);
+      // 1b. Living Arena Atmosphere: Sweeping Stadium Spotlights / Sunlit God-Rays & Drifting Energy Motes
       ctx.save();
-      const lg = ctx.createLinearGradient(cx, H * 0.28, cx, H * 0.95);
-      lg.addColorStop(0, 'rgba(56, 189, 248, 0)');
-      lg.addColorStop(0.2, `rgba(56, 189, 248, ${0.75 * linePulse})`);
-      lg.addColorStop(0.85, `rgba(186, 230, 253, ${0.95 * linePulse})`);
-      lg.addColorStop(1, 'rgba(56, 189, 248, 0)');
-      ctx.fillStyle = lg;
-      ctx.fillRect(cx - 3, H * 0.28, 6, H * 0.67);
-      ctx.fillStyle = `rgba(255, 255, 255, ${0.88 * linePulse})`;
-      ctx.fillRect(cx - 1, H * 0.32, 2, H * 0.58);
+      for (let i = 0; i < 3; i++) {
+        const sweep = Math.sin(this.time * (0.45 + i * 0.17) + i * 2.1) * (W * 0.08);
+        const bx = W * (0.18 + i * 0.32) + sweep;
+        const beamGrad = ctx.createLinearGradient(bx, 0, bx + W * 0.16, H * 0.85);
+        beamGrad.addColorStop(0, i === 1 ? 'rgba(254, 249, 195, 0.18)' : 'rgba(56, 189, 248, 0.13)');
+        beamGrad.addColorStop(0.65, 'rgba(255, 255, 255, 0.04)');
+        beamGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = beamGrad;
+        ctx.beginPath();
+        ctx.moveTo(bx - W * 0.045, 0);
+        ctx.lineTo(bx + W * 0.045, 0);
+        ctx.lineTo(bx + W * 0.22, H * 0.92);
+        ctx.lineTo(bx + W * 0.04, H * 0.92);
+        ctx.closePath();
+        ctx.fill();
+      }
+      if (this.motes) {
+        this.motes.forEach((m) => {
+          const mx = ((m.x + this.time * m.spdX) % 1 + 1) % 1 * W;
+          const my = ((m.y + this.time * m.spdY) % 1 + 1) % 1 * H;
+          const ma = 0.28 + 0.32 * Math.sin(this.time * 3.4 + m.phase);
+          ctx.globalAlpha = ma;
+          ctx.fillStyle = m.hue;
+          ctx.beginPath();
+          ctx.arc(mx, my, m.r, 0, Math.PI * 2);
+          ctx.fill();
+        });
+        ctx.globalAlpha = 1;
+      }
       ctx.restore();
 
-      // 3. Draw Fighters with Articulated Attack Animations & Target Flinch
+      // 2. Glowing Tactical Floor Timeline Rails + Electric-Pulsing Center Action Line
+      const cx = W * 0.5;
+      const linePulse = 0.65 + 0.35 * Math.sin(this.time * 6.0);
+      const drawLaneRail = (f, laneIdx) => {
+        const isPlayer = f.team === 'player';
+        const railColor = isPlayer ? '#38bdf8' : '#fb7185';
+        const railColorSoft = isPlayer ? 'rgba(56, 189, 248, 0.28)' : 'rgba(251, 113, 133, 0.28)';
+        const startX = f.homeX;
+        const endX = isPlayer ? cx - 44 : cx + 44;
+        const ry = f.homeY + 46;
+        const isActive = f.phase === 'charging' || f.phase === 'aiming' || f.phase === 'executing' || f.id === this.selectedTargetId;
+
+        ctx.save();
+        // Perspective-angled rail base glow
+        ctx.strokeStyle = isActive ? hexToRgba(railColor, 0.65) : railColorSoft;
+        ctx.lineWidth = isActive ? 11 : 7;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(startX, ry);
+        ctx.lineTo(endX, ry);
+        ctx.stroke();
+
+        // Crisp dark bevel track
+        ctx.strokeStyle = 'rgba(12, 22, 43, 0.65)';
+        ctx.lineWidth = 4.5;
+        ctx.beginPath();
+        ctx.moveTo(startX, ry);
+        ctx.lineTo(endX, ry);
+        ctx.stroke();
+
+        // Animated ATB / Charge energy fill along the rail
+        const fillPct = f.phase === 'idle' ? Math.min(1, f.atb / 100) * 0.35 : Math.max(0.35, f.progress);
+        const fillEndX = startX + (endX - startX) * fillPct;
+        ctx.strokeStyle = railColor;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(startX, ry);
+        ctx.lineTo(fillEndX, ry);
+        ctx.stroke();
+
+        // Glowing distance ticks along the rail
+        for (let tk = 1; tk <= 4; tk++) {
+          const tx = startX + (endX - startX) * (tk / 5);
+          ctx.strokeStyle = hexToRgba(railColor, isActive ? 0.85 : 0.45);
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(tx, ry - 5);
+          ctx.lineTo(tx, ry + 5);
+          ctx.stroke();
+        }
+
+        // Holographic Lane Number Badge (L1 / L2 / L3)
+        const badgeX = isPlayer ? startX - 38 : startX + 38;
+        ctx.fillStyle = 'rgba(12, 22, 43, 0.78)';
+        ctx.strokeStyle = hexToRgba(railColor, 0.8);
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.roundRect(badgeX - 13, ry - 9, 26, 17, 4);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = railColor;
+        ctx.font = '800 9px system-ui';
+        ctx.textAlign = 'center';
+        ctx.fillText('L' + (laneIdx + 1), badgeX, ry + 3);
+
+        // Illuminated rotating ground spotlight ring under active / selected / charging droid
+        if (isActive && !f.ko) {
+          ctx.save();
+          ctx.translate(f.x, f.y + 46);
+          const spotGrad = ctx.createRadialGradient(0, 0, 6, 0, 0, 56);
+          spotGrad.addColorStop(0, hexToRgba(railColor, 0.34));
+          spotGrad.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = spotGrad;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 56, 17, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = f.id === this.selectedTargetId ? '#facc15' : railColor;
+          ctx.lineWidth = 2.6;
+          ctx.setLineDash([10, 6]);
+          ctx.lineDashOffset = -this.time * 38;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 50, 15, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+        ctx.restore();
+      };
+
+      this.playerTeam.forEach((f, i) => drawLaneRail(f, i));
+      this.enemyTeam.forEach((f, i) => drawLaneRail(f, i));
+
+      // Animated Electric-Pulsing CENTER ACTION LINE
+      ctx.save();
+      const lg = ctx.createLinearGradient(cx, H * 0.24, cx, H * 0.96);
+      lg.addColorStop(0, 'rgba(56, 189, 248, 0)');
+      lg.addColorStop(0.18, 'rgba(56, 189, 248, ' + (0.85 * linePulse) + ')');
+      lg.addColorStop(0.5, 'rgba(250, 204, 21, ' + (0.95 * linePulse) + ')');
+      lg.addColorStop(0.84, 'rgba(56, 189, 248, ' + (0.92 * linePulse) + ')');
+      lg.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      ctx.fillStyle = lg;
+      ctx.fillRect(cx - 5, H * 0.24, 10, H * 0.72);
+      ctx.fillStyle = 'rgba(255, 255, 255, ' + (0.92 * linePulse) + ')';
+      ctx.fillRect(cx - 1.5, H * 0.28, 3, H * 0.64);
+      // Center Clash Emblem diamond
+      const midY = H * 0.62;
+      ctx.translate(cx, midY);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = 'rgba(12, 22, 43, 0.85)';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2.2;
+      ctx.fillRect(-10, -10, 20, 20);
+      ctx.strokeRect(-10, -10, 20, 20);
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(-4, -4, 8, 8);
+      ctx.restore();
+
+      // 2b. Speed-Streak Afterimages trailing behind sprinting/returning droids
+      const fScale = Math.max(0.76, Math.min(1.28, Math.min(W / 440, H / 335)));
+      if (this.afterimages && this.afterimages.length > 0) {
+        this.afterimages.forEach((a) => {
+          const alpha = Math.max(0, a.life / a.maxLife) * 0.34;
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.filter = a.team === 'player' ? 'hue-rotate(10deg) saturate(1.8) brightness(1.3)' : 'hue-rotate(-20deg) saturate(1.8) brightness(1.2)';
+          drawDroid(ctx, a.x, a.y, fScale, a.partIds, {
+            memoryId: a.memoryId,
+            facing: a.facing,
+            team: a.team,
+            time: a.time,
+            animState: a.animState
+          });
+          ctx.restore();
+        });
+      }
+
+      // 3. Draw Fighters with Full Articulated Skeletal Animations, Laser Sight & Target Flinch
       const drawOrder = [...this.allFighters].sort((a, b) => a.y - b.y);
       drawOrder.forEach((f) => {
         if (f.ko) {
           ctx.save();
-          ctx.globalAlpha = 0.24;
-          drawDroid(ctx, f.x, f.y, 0.88, f.partIds, {
-            memoryId: f.memoryId, facing: f.team === 'player' ? 1 : -1, time: 0,
+          ctx.globalAlpha = 0.32;
+          drawDroid(ctx, f.x, f.y, fScale * 0.92, f.partIds, {
+            memoryId: f.memoryId,
+            facing: f.team === 'player' ? 1 : -1,
+            team: f.team,
+            time: 0,
+            ko: true,
+            animState: 'ko',
             broken: { optic: true, lArm: true, rArm: true, legs: true }
           });
           ctx.restore();
           return;
-        }
-
-        if (f.team === 'enemy' && f.id === this.selectedTargetId) {
-          ctx.save();
-          ctx.strokeStyle = '#f59e0b';
-          ctx.lineWidth = 3;
-          ctx.setLineDash([7, 5]);
-          ctx.beginPath();
-          ctx.ellipse(f.x, f.y + 42, 46, 13, 0, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.restore();
         }
 
         const broken = {
@@ -1133,12 +1374,52 @@
           slot: f.attackState.slot
         } : null;
 
-        const fScale = Math.max(0.68, Math.min(1.02, Math.min(W / 540, H / 410)));
+        // Resolve skeletal animState + live weapon aim angle & laser target
+        let animState = 'idle';
+        let aimSlot = 'rArm';
+        let aimAngle = -0.35;
+        let aimProgress = 0;
+        let laserTarget = null;
+
+        if (f.flinch > 0.12) {
+          animState = 'hit';
+        } else if (f.phase === 'charging') {
+          animState = 'charge';
+        } else if (f.phase === 'returning') {
+          animState = 'cooldown';
+        } else if (f.phase === 'aiming') {
+          animState = 'aim';
+          const act = f.pendingAction || { kind: 'rArm' };
+          aimSlot = (act.kind === 'lArm' || act.kind === 'rArm' || act.kind === 'optic') ? act.kind : 'rArm';
+          aimProgress = Math.min(1, f.aimTimer / Math.max(0.01, f.aimDur));
+          const foes = f.team === 'player' ? this.enemyTeam : this.playerTeam;
+          const tgt = foes.find((e) => !e.ko && e.id === act.targetId) || foes.find((e) => !e.ko);
+          if (tgt) {
+            const facing = f.team === 'player' ? 1 : -1;
+            const localDx = ((tgt.x - f.x) * facing) / fScale;
+            const localDy = (tgt.y - f.y) / fScale;
+            aimAngle = Math.max(-0.65, Math.min(0.45, Math.atan2(localDy, Math.max(40, localDx)) - 0.12));
+            laserTarget = { dx: localDx, dy: localDy - 6 };
+          }
+        } else if (f.phase === 'executing' && attackAnim) {
+          aimSlot = attackAnim.slot || 'rArm';
+          if (attackAnim.phase === 'windup') animState = 'aim';
+          else animState = attackAnim.type === 'melee' ? 'melee' : 'fire';
+        }
+
         drawDroid(ctx, f.x, f.y, fScale, f.partIds, {
           memoryId: f.memoryId,
           facing: f.team === 'player' ? 1 : -1,
+          team: f.team,
           time: this.time,
-          running: f.phase === 'charging' || f.phase === 'returning',
+          phaseOffset: f.phaseOffset || 0,
+          animState,
+          aimSlot,
+          aimAngle,
+          aimProgress,
+          laserTarget,
+          running: f.phase === 'charging',
+          returning: f.phase === 'returning',
           attackAnim,
           flinch: f.flinch,
           broken,
@@ -1149,25 +1430,26 @@
         });
 
         const hpPct = this.getTotalHP(f) / this.getMaxHP(f);
+        const pillY = f.y + Math.round(54 * fScale);
         ctx.save();
-        ctx.font = '800 9.5px system-ui';
+        ctx.font = '800 10px system-ui';
         const label = f.name;
-        const pillW = Math.max(94, Math.ceil(ctx.measureText(label).width) + 18);
+        const pillW = Math.max(100, Math.ceil(ctx.measureText(label).width) + 20);
         const barW = pillW - 16;
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.90)';
+        ctx.fillStyle = 'rgba(12, 22, 43, 0.92)';
         ctx.beginPath();
-        ctx.roundRect(f.x - pillW / 2, f.y + 50, pillW, 22, 6);
+        ctx.roundRect(f.x - pillW / 2, pillY, pillW, 23, 6);
         ctx.fill();
-        ctx.strokeStyle = f.team === 'player' ? '#38bdf8' : '#d97706';
-        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = f.team === 'player' ? '#38bdf8' : '#fb7185';
+        ctx.lineWidth = 1.6;
         ctx.stroke();
         ctx.fillStyle = '#f8fafc';
         ctx.textAlign = 'center';
-        ctx.fillText(label, f.x, f.y + 61);
+        ctx.fillText(label, f.x, pillY + 11.5);
         ctx.fillStyle = 'rgba(255,255,255,0.16)';
-        ctx.fillRect(f.x - barW / 2, f.y + 65, barW, 4);
+        ctx.fillRect(f.x - barW / 2, pillY + 15.5, barW, 4);
         ctx.fillStyle = hpPct > 0.45 ? '#38bdf8' : hpPct > 0.2 ? '#f59e0b' : '#ef4444';
-        ctx.fillRect(f.x - barW / 2, f.y + 65, barW * hpPct, 4);
+        ctx.fillRect(f.x - barW / 2, pillY + 15.5, barW * hpPct, 4);
         ctx.restore();
       });
 
@@ -1269,6 +1551,36 @@
         ctx.font = '900 22px system-ui';
         ctx.textAlign = 'center';
         ctx.fillText(`⚡ OVERDRIVE: ${this.cutin.name.toUpperCase()} — ${this.cutin.ultName.toUpperCase()}!`, W / 2, H * 0.14 + 39);
+        ctx.restore();
+      }
+
+      // 8. Bold Anime Action Callout Banner (CHARGE! / LOCK-ON! / STRIKE! / PART BROKEN!)
+      if (this.callout && !this.cutin) {
+        const c = this.callout;
+        const p = 1 - Math.max(0, c.life / c.maxLife);
+        const alpha = p < 0.15 ? p / 0.15 : p > 0.78 ? (1 - p) / 0.22 : 1;
+        const slideX = p < 0.18 ? (1 - p / 0.18) * -45 : 0;
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+        const bw = Math.min(280, W * 0.44);
+        const bh = 38;
+        const bx = W * 0.5 - bw / 2 + slideX;
+        const by = 18;
+        ctx.fillStyle = 'rgba(12, 22, 43, 0.90)';
+        ctx.strokeStyle = c.color;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(bx + 14, by);
+        ctx.lineTo(bx + bw, by);
+        ctx.lineTo(bx + bw - 14, by + bh);
+        ctx.lineTo(bx, by + bh);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = c.color;
+        ctx.font = 'italic 900 18px system-ui';
+        ctx.textAlign = 'center';
+        ctx.fillText(c.text, W * 0.5 + slideX, by + 25);
         ctx.restore();
       }
     }

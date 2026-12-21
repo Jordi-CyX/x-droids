@@ -43,14 +43,14 @@
     Object.keys(ASSET_MANIFEST).forEach((key) => {
       const img = new Image();
       img.decoding = 'async';
-      img.src = ASSET_MANIFEST[key] + '?v=6';
+      img.src = ASSET_MANIFEST[key] + '?v=7';
       ASSETS[key] = img;
     });
     const partKeys = ['chassis_pro', 'chassis_scrap', ...Object.keys(XPART_BY_ID)];
     partKeys.forEach((pid) => {
       const img = new Image();
       img.decoding = 'async';
-      img.src = 'assets/parts/' + pid + '.webp?v=6';
+      img.src = 'assets/parts/' + pid + '.webp?v=7';
       PART_ASSETS[pid] = img;
     });
   }
@@ -67,7 +67,7 @@
   }
 
   function getPartAssetPath(pid) {
-    return 'assets/parts/' + pid + '.webp?v=6';
+    return 'assets/parts/' + pid + '.webp?v=7';
   }
 
   function hexToRgba(hex, alpha) {
@@ -157,109 +157,203 @@
     const mem = MEMORY_BY_ID[opts.memoryId || 'volt'] || { color: '#38bdf8' };
     const facing = opts.facing === -1 ? -1 : 1;
     const t = opts.time || 0;
+    const phaseOff = opts.phaseOffset || 0;
     const broken = opts.broken || {};
     const anim = opts.attackAnim || null;
     const flinch = opts.flinch || 0;
+    const isKO = !!opts.ko;
 
-    // Compute dynamic body pose from running, attackAnim, and flinch
-    let bob = opts.running ? Math.abs(Math.sin(t * 14)) * -4.5 : Math.sin(t * 3.1) * 2.2;
-    let bodyTilt = opts.running ? 0.10 : 0;
+    // Resolve unified skeletal state machine:
+    // 'idle' | 'charge' | 'aim' | 'fire' | 'melee' | 'cooldown' | 'hit' | 'ko'
+    let state = opts.animState || null;
+    if (!state) {
+      if (isKO) state = 'ko';
+      else if (flinch > 0.12) state = 'hit';
+      else if (anim) {
+        if (anim.phase === 'windup') state = 'aim';
+        else if (anim.phase === 'strike') state = anim.type === 'melee' ? 'melee' : 'fire';
+        else state = 'fire';
+      } else if (opts.returning) state = 'cooldown';
+      else if (opts.running) state = 'charge';
+      else state = 'idle';
+    }
+
+    const coreColor = mem.color || '#38bdf8';
+    const teamColor = opts.team === 'enemy' ? '#fb7185' : '#38bdf8';
+    const activeSlot = opts.aimSlot || (anim && anim.slot) || 'rArm';
+
+    // Multi-bone skeletal pose parameters
+    const breath = Math.sin(t * 3.2 + phaseOff);
+    const stridePhase = t * 18 + phaseOff;
+    let bob = 0;
+    let chestBreathY = 0;
+    let chestScaleY = 1;
+    let kneeSquash = 1;
+    let bodyTilt = 0;
     let bodyOffsetX = 0;
     let lArmRot = 0;
     let rArmRot = 0;
+    let lArmLiftY = 0;
+    let rArmLiftY = 0;
     let headTilt = 0;
     let muzzleGlow = 0;
+    let muzzleStar = 0;
     let meleeArc = 0;
     let opticFlare = 0;
     let supportRing = 0;
-    let activeSlot = (anim && anim.slot) || 'rArm';
+    let thrusterPower = 0.55;
+    let strideAmp = 0;
+    let aimCharge = 0;
 
-    if (anim) {
-      const p = anim.t || 0;
-      if (anim.type === 'melee') {
-        if (anim.phase === 'windup') {
-          bodyOffsetX = -10 * p;
-          bodyTilt = -0.18 * p;
-          if (activeSlot === 'lArm') lArmRot = -1.35 * p;
-          else rArmRot = -1.40 * p;
-        } else if (anim.phase === 'strike') {
-          const swing = Math.min(1, p * 1.4);
-          bodyOffsetX = -10 + 28 * swing;
-          bodyTilt = -0.18 + 0.42 * swing;
-          if (activeSlot === 'lArm') lArmRot = -1.35 + 2.55 * swing;
-          else rArmRot = -1.40 + 2.60 * swing;
-          meleeArc = Math.sin(Math.min(1, p) * Math.PI);
-        } else if (anim.phase === 'recoil') {
-          bodyOffsetX = 18 * (1 - p);
-          bodyTilt = 0.24 * (1 - p);
-          if (activeSlot === 'lArm') lArmRot = 1.2 * (1 - p);
-          else rArmRot = 1.2 * (1 - p);
-        }
-      } else if (anim.type === 'ranged') {
-        if (anim.phase === 'windup') {
-          bodyOffsetX = -4 * p;
-          bodyTilt = -0.06 * p;
-          if (activeSlot === 'lArm') lArmRot = -0.82 * p;
-          else rArmRot = -0.88 * p;
-          muzzleGlow = 0.35 + 0.65 * p;
-        } else if (anim.phase === 'strike') {
-          bodyOffsetX = -4 - 9 * Math.sin(p * Math.PI);
-          bodyTilt = -0.14 * Math.sin(p * Math.PI);
-          if (activeSlot === 'lArm') lArmRot = -0.82 - 0.28 * Math.sin(p * Math.PI);
-          else rArmRot = -0.88 - 0.30 * Math.sin(p * Math.PI);
-          muzzleGlow = 1.4 * (1 - p * 0.45);
-        } else if (anim.phase === 'recoil') {
-          bodyOffsetX = -6 * (1 - p);
-          if (activeSlot === 'lArm') lArmRot = -0.82 * (1 - p);
-          else rArmRot = -0.88 * (1 - p);
-        }
-      } else if (anim.type === 'optic') {
-        if (anim.phase === 'windup') {
-          bodyOffsetX = -5 * p;
-          headTilt = 0.10 * p;
-          opticFlare = 0.4 + 0.6 * p;
-        } else if (anim.phase === 'strike') {
-          bodyOffsetX = 5;
-          headTilt = 0.15;
-          opticFlare = 1.5;
-        } else if (anim.phase === 'recoil') {
-          bodyOffsetX = 5 * (1 - p);
-          opticFlare = (1 - p) * 0.8;
-        }
-      } else if (anim.type === 'support') {
-        const lift = anim.phase === 'windup' ? p : anim.phase === 'strike' ? 1 : 1 - p;
-        lArmRot = -0.85 * lift;
-        rArmRot = -0.85 * lift;
-        bob -= 3.5 * lift;
-        supportRing = lift;
-      } else if (anim.type === 'overdrive') {
-        const lift = anim.phase === 'windup' ? p : anim.phase === 'strike' ? 1 : 1 - p;
-        bodyOffsetX = anim.phase === 'strike' ? 14 : -8 * p;
-        bodyTilt = anim.phase === 'strike' ? 0.16 : -0.15 * p;
-        lArmRot = -1.05 * lift;
-        rArmRot = -1.05 * lift;
-        opticFlare = 1.3 * lift;
-        muzzleGlow = 1.1 * lift;
-        bob -= 5 * lift;
+    if (state === 'ko') {
+      bob = 13;
+      bodyTilt = 0.34;
+      lArmRot = 0.65;
+      rArmRot = 0.62;
+      headTilt = 0.38;
+      thrusterPower = 0;
+    } else if (state === 'charge') {
+      bob = -Math.abs(Math.sin(stridePhase)) * 6.2;
+      bodyTilt = 0.22;
+      kneeSquash = 0.94 + Math.abs(Math.sin(stridePhase)) * 0.08;
+      strideAmp = 1.0;
+      lArmRot = -0.34 + Math.sin(stridePhase) * 0.26;
+      rArmRot = 0.14 - Math.sin(stridePhase) * 0.22;
+      headTilt = -0.08;
+      thrusterPower = 1.45;
+    } else if (state === 'cooldown') {
+      bob = -Math.abs(Math.sin(t * 14 + phaseOff)) * 6.5;
+      bodyTilt = -0.15;
+      kneeSquash = 0.95;
+      strideAmp = -0.7;
+      lArmRot = -0.25;
+      rArmRot = 0.18;
+      headTilt = 0.06;
+      thrusterPower = 1.15;
+    } else if (state === 'aim') {
+      const ap = Math.min(1, opts.aimProgress !== undefined ? opts.aimProgress : (anim ? (anim.t || 0.7) : 0.85));
+      const ease = 1 - Math.pow(1 - ap, 2);
+      const aimA = opts.aimAngle !== undefined ? opts.aimAngle : -0.46;
+      bodyOffsetX = -5 * ease;
+      bodyTilt = -0.08 * ease;
+      kneeSquash = 0.95;
+      chestBreathY = -1.5 * ease;
+      thrusterPower = 0.95;
+      aimCharge = 0.45 + 0.55 * ease;
+      if (activeSlot === 'optic') {
+        headTilt = 0.14 * ease;
+        opticFlare = 0.55 + 0.75 * ease;
+        lArmRot = -0.32 * ease;
+        rArmRot = 0.12 * ease;
+      } else if (activeSlot === 'lArm') {
+        lArmRot = aimA * ease - 0.18 * ease;
+        lArmLiftY = -4.5 * ease;
+        rArmRot = 0.22 * ease;
+        muzzleGlow = 0.45 + 0.65 * ease;
+      } else {
+        rArmRot = aimA * ease - 0.16 * ease;
+        rArmLiftY = -4.5 * ease;
+        lArmRot = -0.38 * ease;
+        muzzleGlow = 0.45 + 0.65 * ease;
       }
+    } else if (state === 'fire') {
+      const p = anim ? (anim.t || 0) : (opts.fireProgress || 0.4);
+      const kick = Math.sin(Math.min(1, p * 1.35) * Math.PI);
+      const aimA = opts.aimAngle !== undefined ? opts.aimAngle : -0.46;
+      bodyOffsetX = -5 - 12 * kick;
+      bodyTilt = -0.08 - 0.16 * kick;
+      kneeSquash = 0.92;
+      thrusterPower = 1.25;
+      if (activeSlot === 'optic') {
+        headTilt = 0.12 - 0.16 * kick;
+        opticFlare = 1.55 * (1 - p * 0.35);
+      } else if (activeSlot === 'lArm') {
+        lArmRot = aimA - 0.18 - 0.38 * kick;
+        lArmLiftY = -4.5 - 3 * kick;
+        muzzleGlow = 1.45 * (1 - p * 0.45);
+        muzzleStar = Math.max(0, 1 - p * 1.4);
+      } else {
+        rArmRot = aimA - 0.16 - 0.38 * kick;
+        rArmLiftY = -4.5 - 3 * kick;
+        muzzleGlow = 1.45 * (1 - p * 0.45);
+        muzzleStar = Math.max(0, 1 - p * 1.4);
+      }
+    } else if (state === 'melee') {
+      const p = anim ? (anim.t || 0) : (opts.fireProgress || 0.5);
+      const swing = Math.min(1, p * 1.55);
+      bodyOffsetX = -10 + 30 * swing;
+      bodyTilt = -0.16 + 0.46 * swing;
+      kneeSquash = 0.92;
+      thrusterPower = 1.5;
+      meleeArc = Math.sin(Math.min(1, p) * Math.PI);
+      if (activeSlot === 'lArm') {
+        lArmRot = -1.45 + 2.75 * swing;
+        lArmLiftY = -5 * (1 - swing);
+      } else {
+        rArmRot = -1.48 + 2.80 * swing;
+        rArmLiftY = -5 * (1 - swing);
+      }
+    } else {
+      // Living Idle Combat Stance: breathing chest, flexing knees, active arm guard, scanning visor
+      bob = breath * -2.2;
+      chestBreathY = breath * -2.4;
+      chestScaleY = 1 + breath * 0.026;
+      kneeSquash = 1 - breath * 0.032;
+      headTilt = Math.sin(t * 1.8 + phaseOff * 1.7) * 0.068;
+      lArmRot = -0.22 + Math.sin(t * 3.2 + phaseOff + 0.9) * 0.075;
+      rArmRot = -0.12 + Math.sin(t * 3.2 + phaseOff - 0.5) * 0.07;
+      thrusterPower = 0.58 + 0.25 * Math.sin(t * 9 + phaseOff);
     }
 
-    // Target hit flinch / recoil!
+    // Legacy support/overdrive anim overrides
+    if (anim && anim.type === 'support') {
+      const p = anim.t || 0;
+      const lift = anim.phase === 'windup' ? p : anim.phase === 'strike' ? 1 : 1 - p;
+      lArmRot = -0.88 * lift;
+      rArmRot = -0.88 * lift;
+      bob -= 4.5 * lift;
+      supportRing = lift;
+    } else if (anim && anim.type === 'overdrive') {
+      const p = anim.t || 0;
+      const lift = anim.phase === 'windup' ? p : anim.phase === 'strike' ? 1 : 1 - p;
+      bodyOffsetX = anim.phase === 'strike' ? 14 : -8 * p;
+      bodyTilt = anim.phase === 'strike' ? 0.16 : -0.15 * p;
+      lArmRot = -1.05 * lift;
+      rArmRot = -1.05 * lift;
+      opticFlare = 1.35 * lift;
+      muzzleGlow = 1.2 * lift;
+      bob -= 6 * lift;
+      thrusterPower = 1.65;
+    }
+
+    // Target hit flinch / knockback!
     if (flinch > 0) {
-      bodyOffsetX -= 13 * flinch;
-      bodyTilt -= 0.22 * flinch;
-      bob -= 2 * flinch;
+      bodyOffsetX -= 15 * flinch;
+      bodyTilt -= 0.25 * flinch;
+      bob -= 3 * flinch;
+      headTilt -= 0.18 * flinch;
     }
 
     ctx.save();
     ctx.translate(cx, cy);
 
-    // Ground Contact Shadow (anchored on floor)
+    // Ground Contact Shadow + Colored Under-Glow Ring (anchored on floor)
     ctx.save();
     ctx.scale(scale, scale);
-    ctx.fillStyle = 'rgba(10, 14, 22, 0.48)';
+    if (!isKO) {
+      const ringPulse = 0.55 + 0.35 * Math.sin(t * 4.8 + phaseOff);
+      const underGrad = ctx.createRadialGradient(bodyOffsetX * facing * 0.35, 50, 4, bodyOffsetX * facing * 0.35, 50, 44);
+      underGrad.addColorStop(0, hexToRgba(teamColor, 0.34 * ringPulse));
+      underGrad.addColorStop(0.65, hexToRgba(teamColor, 0.12 * ringPulse));
+      underGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = underGrad;
+      ctx.beginPath();
+      ctx.ellipse(bodyOffsetX * facing * 0.35, 50, 44, 13, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(7, 13, 28, 0.58)';
     ctx.beginPath();
-    ctx.ellipse(bodyOffsetX * facing * 0.4, 49, 36, 10, 0, 0, Math.PI * 2);
+    ctx.ellipse(bodyOffsetX * facing * 0.4, 50, 38, 10.5, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 
@@ -269,26 +363,26 @@
 
     // Overdrive Aura
     if (opts.overdriveReady || (anim && anim.type === 'overdrive')) {
-      const pulse = 0.55 + 0.45 * Math.sin(t * 7);
-      const aura = ctx.createRadialGradient(0, -4, 10, 0, -4, 62);
-      aura.addColorStop(0, hexToRgba(mem.color, 0.36 * pulse));
-      aura.addColorStop(0.6, hexToRgba(mem.color, 0.14 * pulse));
+      const pulse = 0.58 + 0.42 * Math.sin(t * 7.5);
+      const aura = ctx.createRadialGradient(0, -4, 10, 0, -4, 68);
+      aura.addColorStop(0, hexToRgba(coreColor, 0.42 * pulse));
+      aura.addColorStop(0.58, hexToRgba(coreColor, 0.18 * pulse));
       aura.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = aura;
       ctx.beginPath();
-      ctx.arc(0, -4, 62, 0, Math.PI * 2);
+      ctx.arc(0, -4, 68, 0, Math.PI * 2);
       ctx.fill();
     }
 
     // Support Brass-and-Cyan Pulse Rings
     if (supportRing > 0.05) {
       ctx.save();
-      ctx.strokeStyle = hexToRgba(mem.color, 0.78 * supportRing);
+      ctx.strokeStyle = hexToRgba(coreColor, 0.82 * supportRing);
       ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.ellipse(0, 12 - supportRing * 18, 36 + supportRing * 14, 13 + supportRing * 5, 0, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.strokeStyle = `rgba(245, 158, 11, ${0.65 * supportRing})`;
+      ctx.strokeStyle = 'rgba(245, 158, 11, ' + (0.7 * supportRing) + ')';
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.ellipse(0, -6 - supportRing * 10, 28 + supportRing * 12, 10 + supportRing * 4, 0, 0, Math.PI * 2);
@@ -305,8 +399,122 @@
     const imgOptic = optic ? getPartAsset(optic.id) : null;
     const imgChassis = getPartAsset(chassisKey);
 
+    // Helper: draw cel-shaded anime muzzle blast star
+    const drawMuzzleBlast = (mx, my, acc, glow, star) => {
+      if (glow > 0.05) {
+        const mg = ctx.createRadialGradient(mx, my, 1, mx, my, 22 * glow);
+        mg.addColorStop(0, '#ffffff');
+        mg.addColorStop(0.38, hexToRgba(acc, 0.96));
+        mg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = mg;
+        ctx.beginPath();
+        ctx.arc(mx, my, 22 * glow, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (star > 0.05) {
+        ctx.save();
+        ctx.translate(mx, my);
+        ctx.fillStyle = '#fef08a';
+        ctx.strokeStyle = '#0c162b';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        const spikes = 8;
+        for (let i = 0; i < spikes * 2; i++) {
+          const ang = (i * Math.PI) / spikes;
+          const r = (i % 2 === 0 ? 25 : 9) * star;
+          const px = Math.cos(ang) * r;
+          const py = Math.sin(ang) * r;
+          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(0, 0, 7 * star, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    };
+
+    // Helper: draw weapon charge aura rings during aim
+    const drawChargeAura = (mx, my, acc, amt) => {
+      if (amt <= 0.05) return;
+      ctx.save();
+      ctx.translate(mx, my);
+      const rPulse = 10 + Math.sin(t * 24) * 3.5;
+      ctx.strokeStyle = hexToRgba(acc, 0.92 * amt);
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, rPulse * amt, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, rPulse * 0.52 * amt, 0, Math.PI * 2);
+      ctx.stroke();
+      for (let i = 0; i < 3; i++) {
+        const a = t * 14 + (i * Math.PI * 2) / 3;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * (13 * amt), Math.sin(a) * (13 * amt), 2.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    };
+
+    // Helper: draw articulated mechanical leg piston + knee guard
+    const drawArticulatedLegBone = (hipX, hipY, swingAngle, kneeBend, isFront, accentHex) => {
+      ctx.save();
+      ctx.translate(hipX, hipY);
+      ctx.rotate(swingAngle);
+      ctx.strokeStyle = '#0c162b';
+      ctx.lineWidth = 2.2;
+      ctx.lineJoin = 'round';
+      ctx.fillStyle = isFront ? '#334155' : '#1e293b';
+      ctx.beginPath();
+      ctx.roundRect(-5, 0, 10, 19, 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = isFront ? '#94a3b8' : '#475569';
+      ctx.fillRect(-2.5, 3, 2.5, 12);
+
+      ctx.translate(0, 17);
+      ctx.rotate(kneeBend);
+      ctx.fillStyle = isFront ? '#475569' : '#1e293b';
+      ctx.beginPath();
+      ctx.moveTo(-6, -3);
+      ctx.lineTo(7, -1);
+      ctx.lineTo(5, 7);
+      ctx.lineTo(-5, 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = accentHex;
+      ctx.fillRect(-1, 0, 5, 2.2);
+
+      ctx.fillStyle = isFront ? '#334155' : '#1e293b';
+      ctx.beginPath();
+      ctx.roundRect(-4.5, 4, 9, 17, 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = isFront ? '#1e293b' : '#0f172a';
+      ctx.beginPath();
+      ctx.moveTo(-6, 19);
+      ctx.lineTo(10, 19);
+      ctx.lineTo(12, 24);
+      ctx.lineTo(-7, 24);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    let localMuzzleX = 48;
+    let localMuzzleY = -8;
+
     if (imgLArm && imgRArm && imgLegs && imgOptic && imgChassis) {
-      const RIG = 0.52;
+      const RIG = 0.54;
       const drawModularPart = (img, ax, ay, pxFrac, pyFrac, partScale, rot, isBroken, damageSeed, castShadow = true) => {
         const w = img.naturalWidth * RIG * partScale;
         const h = img.naturalHeight * RIG * partScale;
@@ -317,10 +525,10 @@
           ctx.filter = 'brightness(0.36) saturate(0.22)';
           ctx.globalAlpha = 0.88;
         } else if (castShadow) {
-          ctx.shadowColor = 'rgba(7, 16, 36, 0.52)';
-          ctx.shadowBlur = 4;
+          ctx.shadowColor = 'rgba(7, 16, 36, 0.58)';
+          ctx.shadowBlur = 5;
           ctx.shadowOffsetX = 0;
-          ctx.shadowOffsetY = 2;
+          ctx.shadowOffsetY = 2.5;
         }
         ctx.drawImage(img, -w * pxFrac, -h * pyFrac, w, h);
         ctx.shadowColor = 'transparent';
@@ -329,7 +537,7 @@
         ctx.globalAlpha = 1;
         if (isBroken) {
           const sp = (t * 2.4 + damageSeed) % 1;
-          ctx.fillStyle = `rgba(20, 24, 32, ${0.58 * (1 - sp)})`;
+          ctx.fillStyle = 'rgba(20, 24, 32, ' + (0.58 * (1 - sp)) + ')';
           ctx.beginPath();
           ctx.arc(Math.sin(t * 5 + damageSeed) * 4, -4 - sp * 16, 4.5 + sp * 6, 0, Math.PI * 2);
           ctx.fill();
@@ -355,202 +563,320 @@
       const rArmBroken = !!broken.rArm;
       const legsBroken = !!broken.legs;
       const opticBroken = !!broken.optic;
-      const coreColor = mem.color || '#38bdf8';
-      const pulse = 0.6 + 0.4 * Math.sin(t * 5.2);
+      const pulse = 0.62 + 0.38 * Math.sin(t * 5.6 + phaseOff);
+      const legAccent = (legs && legs.visual && legs.visual.accent) || coreColor;
 
-      // 0. Back Thruster Energy Vents (subtle title-screen anime mecha plasma glow)
-      if (!legsBroken) {
+      // 0. Animated Flickering Back Thruster Plasma Jets
+      if (!legsBroken && !isKO && thrusterPower > 0.05) {
         ctx.save();
-        const tg = ctx.createRadialGradient(-16, -6, 1, -18, -2, 18);
-        tg.addColorStop(0, hexToRgba(coreColor, 0.52 * pulse));
-        tg.addColorStop(0.55, hexToRgba(coreColor, 0.16 * pulse));
-        tg.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = tg;
-        ctx.beginPath();
-        ctx.ellipse(-16, -4, 14, 18, 0.25, 0, Math.PI * 2);
-        ctx.fill();
+        const flicker = 0.8 + 0.25 * Math.sin(t * 32 + phaseOff * 3);
+        const jetLen = (18 + 20 * thrusterPower) * flicker;
+        const jetAngle = state === 'charge' ? 0.32 : state === 'cooldown' ? -0.25 : 0.42;
+        [-14, -18].forEach((tx, idx) => {
+          const ty = -8 + idx * 7 + chestBreathY;
+          ctx.save();
+          ctx.translate(tx, ty);
+          ctx.rotate(jetAngle);
+          const jg = ctx.createLinearGradient(0, 0, -jetLen, 0);
+          jg.addColorStop(0, '#ffffff');
+          jg.addColorStop(0.28, hexToRgba(coreColor, 0.92));
+          jg.addColorStop(0.7, hexToRgba('#f97316', 0.55));
+          jg.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = jg;
+          ctx.beginPath();
+          ctx.moveTo(0, -4.5);
+          ctx.lineTo(-jetLen, 0);
+          ctx.lineTo(0, 4.5);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        });
         ctx.restore();
       }
 
       // 1. Back Arm (L-Arm) socketed into rear shoulder
-      const lArmAngle = lArmBroken ? 0.52 : (-0.18 + lArmRot);
-      drawModularPart(imgLArm, 10, -15, 0.22, 0.24, 0.90, lArmAngle, lArmBroken, 1.1, false);
-      if (activeSlot === 'lArm' && !lArmBroken && (meleeArc > 0.05 || muzzleGlow > 0.05)) {
-        ctx.save();
-        ctx.translate(10, -15);
-        ctx.rotate(lArmAngle);
+      const lArmAngle = lArmBroken ? 0.56 : (-0.14 + lArmRot);
+      const lArmPivotX = 10;
+      const lArmPivotY = -15 + chestBreathY + lArmLiftY;
+      drawModularPart(imgLArm, lArmPivotX, lArmPivotY, 0.22, 0.24, 0.92, lArmAngle, lArmBroken, 1.1, false);
+      if (activeSlot === 'lArm' && !lArmBroken) {
         const acc = (lArm.visual && lArm.visual.accent) || coreColor;
+        const mx = lArmPivotX + Math.cos(lArmAngle) * 54 - Math.sin(lArmAngle) * 14;
+        const my = lArmPivotY + Math.sin(lArmAngle) * 54 + Math.cos(lArmAngle) * 14;
+        localMuzzleX = mx;
+        localMuzzleY = my;
+        if (aimCharge > 0.05) drawChargeAura(mx, my, acc, aimCharge);
+        if (muzzleGlow > 0.05 || muzzleStar > 0.05) drawMuzzleBlast(mx, my, acc, muzzleGlow, muzzleStar);
         if (meleeArc > 0.05) {
-          ctx.strokeStyle = hexToRgba(acc, 0.92 * meleeArc);
-          ctx.lineWidth = 7 * meleeArc;
+          ctx.save();
+          ctx.translate(lArmPivotX, lArmPivotY);
+          ctx.rotate(lArmAngle);
+          ctx.strokeStyle = hexToRgba(acc, 0.94 * meleeArc);
+          ctx.lineWidth = 9 * meleeArc;
           ctx.beginPath();
-          ctx.arc(28, 12, 34, -0.9, 0.85);
+          ctx.arc(30, 12, 38, -1.0, 0.95);
           ctx.stroke();
-        }
-        if (muzzleGlow > 0.05) {
-          const mg = ctx.createRadialGradient(54, 18, 1, 54, 18, 16 * muzzleGlow);
-          mg.addColorStop(0, '#ffffff');
-          mg.addColorStop(0.45, hexToRgba(acc, 0.9));
-          mg.addColorStop(1, 'rgba(0,0,0,0)');
-          ctx.fillStyle = mg;
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 3.5 * meleeArc;
           ctx.beginPath();
-          ctx.arc(54, 18, 16 * muzzleGlow, 0, Math.PI * 2);
-          ctx.fill();
+          ctx.arc(30, 12, 36, -0.9, 0.85);
+          ctx.stroke();
+          ctx.restore();
         }
+      }
+
+      // 2. Articulated Two-Segment Mechanical Legs & Pelvis Hydraulics
+      const strideSin = Math.sin(stridePhase);
+      const backLegSwing = !legsBroken && strideAmp !== 0 ? -strideSin * 0.48 * strideAmp : 0.10;
+      const frontLegSwing = !legsBroken && strideAmp !== 0 ? strideSin * 0.48 * strideAmp : -0.10;
+      const backKnee = !legsBroken && strideAmp !== 0 ? Math.max(0.05, -Math.cos(stridePhase) * 0.42) : 0.16;
+      const frontKnee = !legsBroken && strideAmp !== 0 ? Math.max(0.05, Math.cos(stridePhase) * 0.42) : 0.14;
+
+      if (lStyle !== 'treads' && lStyle !== 'hover') {
+        ctx.save();
+        ctx.scale(1, kneeSquash);
+        drawArticulatedLegBone(6, 10, backLegSwing, backKnee, false, legAccent);
         ctx.restore();
       }
 
-      // 2. Articulated Gunmetal Inner-Frame (Waist, Pelvis, Rear Shoulder & Neck Piston — zero gaps!)
+      // Armored Waist / Pelvis Hydraulic Core
       ctx.save();
       ctx.lineJoin = 'round';
-      ctx.strokeStyle = '#0a1628';
-      ctx.lineWidth = 2.0;
-
-      // Armored Waist / Pelvis Hydraulic Core bridging Chassis & Legs
-      const waistGrad = ctx.createLinearGradient(-12, 2, 12, 16);
-      waistGrad.addColorStop(0, '#475569');
+      ctx.strokeStyle = '#0c162b';
+      ctx.lineWidth = 2.2;
+      const waistGrad = ctx.createLinearGradient(-13, 2, 13, 17);
+      waistGrad.addColorStop(0, '#64748b');
       waistGrad.addColorStop(0.5, '#1e293b');
       waistGrad.addColorStop(1, '#0f172a');
       ctx.fillStyle = waistGrad;
       ctx.beginPath();
-      ctx.roundRect(-12, 2, 24, 15, 5);
+      ctx.roundRect(-13, 2 + chestBreathY * 0.4, 26, 15, 5);
       ctx.fill();
       ctx.stroke();
-      // Gold/cyan hydraulic waist trim
       ctx.fillStyle = '#fbbf24';
-      ctx.fillRect(-7, 6, 14, 2.5);
-      ctx.fillStyle = hexToRgba(coreColor, 0.85 * pulse);
-      ctx.fillRect(-4, 10, 8, 2.5);
+      ctx.fillRect(-8, 6 + chestBreathY * 0.4, 16, 2.8);
+      ctx.fillStyle = hexToRgba(coreColor, 0.9 * pulse);
+      ctx.fillRect(-5, 10.5 + chestBreathY * 0.4, 10, 2.8);
 
       // Rear Shoulder Ball-Joint
       ctx.fillStyle = '#1e293b';
       ctx.beginPath();
-      ctx.arc(10, -14, 7.5, 0, Math.PI * 2);
+      ctx.arc(10, -14 + chestBreathY, 8, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      ctx.strokeStyle = hexToRgba(coreColor, 0.72 * pulse);
-      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = hexToRgba(coreColor, 0.78 * pulse);
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.arc(10, -14, 4.2, 0, Math.PI * 2);
+      ctx.arc(10, -14 + chestBreathY, 4.5, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
 
-      // 3. Legs / Drive
-      const legStrideY = opts.running && !legsBroken ? Math.sin(t * 16) * 2.2 : 0;
-      const legTilt = opts.running && !legsBroken ? Math.sin(t * 16) * 0.07 : 0;
+      // 3. Legs / Drive Armor Sprite + Hover Twin Exhausts
+      ctx.save();
+      ctx.scale(1, kneeSquash);
+      const legStrideY = !legsBroken && strideAmp !== 0 ? strideSin * 3.2 : 0;
+      const legTilt = !legsBroken && strideAmp !== 0 ? strideSin * 0.16 * Math.sign(strideAmp) : 0;
       if (lStyle === 'hover' && !legsBroken) {
-        const hoverPulse = 0.72 + 0.28 * Math.sin(t * 11);
-        const acc = (legs.visual && legs.visual.accent) || coreColor;
-        const hg = ctx.createRadialGradient(0, 44, 2, 0, 44, 26 * hoverPulse);
-        hg.addColorStop(0, hexToRgba(acc, 0.65 * hoverPulse));
+        const hoverPulse = 0.72 + 0.28 * Math.sin(t * 11 + phaseOff);
+        const hg = ctx.createRadialGradient(0, 45, 2, 0, 45, 28 * hoverPulse);
+        hg.addColorStop(0, hexToRgba(legAccent, 0.72 * hoverPulse));
         hg.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.fillStyle = hg;
         ctx.beginPath();
-        ctx.ellipse(0, 44, 24 * hoverPulse, 8 * hoverPulse, 0, 0, Math.PI * 2);
+        ctx.ellipse(0, 45, 26 * hoverPulse, 9 * hoverPulse, 0, 0, Math.PI * 2);
         ctx.fill();
+        if (state === 'charge' || state === 'cooldown') {
+          [-8, 8].forEach((jx) => {
+            const pLen = 24 + 10 * Math.sin(t * 28 + jx);
+            const pg = ctx.createLinearGradient(jx, 34, jx - pLen, 34);
+            pg.addColorStop(0, '#ffffff');
+            pg.addColorStop(0.35, hexToRgba(legAccent, 0.92));
+            pg.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.fillStyle = pg;
+            ctx.beginPath();
+            ctx.moveTo(jx, 30);
+            ctx.lineTo(jx - pLen, 34);
+            ctx.lineTo(jx, 38);
+            ctx.closePath();
+            ctx.fill();
+          });
+        }
       }
       if (lStyle === 'treads') {
-        drawModularPart(imgLegs, 0, 11 + legStrideY * 0.4, 0.50, 0.14, 0.96, 0, legsBroken, 2.3);
+        drawModularPart(imgLegs, 0, 11 + legStrideY * 0.35, 0.50, 0.14, 0.98, 0, legsBroken, 2.3);
       } else if (lStyle === 'hover') {
-        drawModularPart(imgLegs, 0, 12 + Math.sin(t * 6) * 1.4, 0.50, 0.16, 0.95, 0, legsBroken, 2.3);
+        drawModularPart(imgLegs, 0, 12 + Math.sin(t * 6 + phaseOff) * 1.8, 0.50, 0.16, 0.97, state === 'charge' ? 0.14 : 0, legsBroken, 2.3);
       } else {
-        drawModularPart(imgLegs, 0, 9 + legStrideY, 0.50, 0.10, 0.95, legTilt, legsBroken, 2.3);
+        drawModularPart(imgLegs, 0, 9 + legStrideY, 0.50, 0.10, 0.97, legTilt, legsBroken, 2.3);
+        drawArticulatedLegBone(-6, 12, frontLegSwing, frontKnee, true, legAccent);
       }
+      ctx.restore();
 
-      // 4. Articulated Gunmetal Neck Collar (bridging Chassis & Optic)
+      // 4. Articulated Gunmetal Neck Collar
       ctx.save();
+      ctx.translate(0, chestBreathY);
       ctx.fillStyle = '#1e293b';
-      ctx.strokeStyle = '#0a1628';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#0c162b';
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.roundRect(-8, -30, 16, 12, 4);
+      ctx.roundRect(-8.5, -31, 17, 13, 4);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = '#94a3b8';
-      ctx.fillRect(-5, -27, 3, 6);
-      ctx.fillRect(2, -27, 3, 6);
+      ctx.fillRect(-5, -28, 3, 6.5);
+      ctx.fillRect(2, -28, 3, 6.5);
       ctx.restore();
 
-      // 5. Chassis Core + Glowing Cyan X-Core Reactor & Specular Rim
-      drawModularPart(imgChassis, 0, -5, 0.50, 0.50, 0.98, 0, false, 0);
+      // 5. Bold Faceted Cel-Shaded Chassis Core + Glowing X-Core Reactor + Specular Band
       ctx.save();
-      const cg = ctx.createRadialGradient(2, -7, 1, 2, -7, 14);
+      ctx.translate(0, chestBreathY);
+      ctx.scale(1, chestScaleY);
+      drawModularPart(imgChassis, 0, -5, 0.50, 0.50, 1.0, 0, false, 0);
+      ctx.strokeStyle = '#0c162b';
+      ctx.lineWidth = 1.8;
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.moveTo(2, -13); ctx.lineTo(8, -10); ctx.lineTo(8, -4);
+      ctx.lineTo(2, -1); ctx.lineTo(-4, -4); ctx.lineTo(-4, -10);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      const cg = ctx.createRadialGradient(2, -7, 1, 2, -7, 15);
       cg.addColorStop(0, '#ffffff');
-      cg.addColorStop(0.32, hexToRgba(coreColor, 0.72 * pulse));
+      cg.addColorStop(0.32, hexToRgba(coreColor, 0.88 * pulse));
       cg.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = cg;
       ctx.beginPath();
-      ctx.arc(2, -7, 14, 0, Math.PI * 2);
+      ctx.arc(2, -7, 15, 0, Math.PI * 2);
       ctx.fill();
-      // Subtle anime metallic sheen sweep across upper chest
-      const sheen = 0.22 + 0.16 * Math.sin(t * 2.8);
-      ctx.strokeStyle = `rgba(255, 255, 255, ${sheen})`;
-      ctx.lineWidth = 2.2;
+      const sheen = 0.34 + 0.20 * Math.sin(t * 2.8 + phaseOff);
+      ctx.strokeStyle = 'rgba(255, 255, 255, ' + sheen + ')';
+      ctx.lineWidth = 2.6;
       ctx.beginPath();
-      ctx.moveTo(-10, -16);
-      ctx.lineTo(10, -19);
+      ctx.moveTo(-11, -16);
+      ctx.lineTo(11, -20);
       ctx.stroke();
       ctx.restore();
 
-      // 6. Optic / Head
-      drawModularPart(imgOptic, 1, -27, 0.50, 0.80, 0.88, headTilt + (opticBroken ? 0.25 : 0), opticBroken, 3.7);
-      if (opticFlare > 0.05 && !opticBroken) {
-        const acc = (optic.visual && optic.visual.accent) || coreColor;
-        const fg = ctx.createRadialGradient(10, -41, 1, 10, -41, 20 * opticFlare);
-        fg.addColorStop(0, '#ffffff');
-        fg.addColorStop(0.4, hexToRgba(acc, 0.92));
-        fg.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = fg;
+      // 6. Optic / Head with subtle visor scan & optic flare
+      const opticY = -28 + chestBreathY;
+      drawModularPart(imgOptic, 1, opticY, 0.50, 0.80, 0.90, headTilt + (opticBroken ? 0.28 : 0), opticBroken, 3.7);
+      if (!opticBroken && !isKO) {
+        const acc = (optic && optic.visual && optic.visual.accent) || coreColor;
+        const visorG = ctx.createRadialGradient(10, opticY - 13, 1, 10, opticY - 13, 9 + 14 * opticFlare);
+        visorG.addColorStop(0, '#ffffff');
+        visorG.addColorStop(0.38, hexToRgba(acc, opticFlare > 0.05 ? 0.95 : 0.45 * pulse));
+        visorG.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = visorG;
         ctx.beginPath();
-        ctx.arc(10, -41, 20 * opticFlare, 0, Math.PI * 2);
+        ctx.arc(10, opticY - 13, 9 + 14 * opticFlare, 0, Math.PI * 2);
         ctx.fill();
+        if (activeSlot === 'optic') {
+          localMuzzleX = 12;
+          localMuzzleY = opticY - 13;
+          if (aimCharge > 0.05) drawChargeAura(localMuzzleX, localMuzzleY, acc, aimCharge);
+        }
       }
 
-      // 7. Front Shoulder Actuator Joint + Front Arm (R-Arm)
+      // 7. Front Shoulder Pauldron Armor Cap + Front Arm (R-Arm)
+      const rArmAngle = rArmBroken ? 0.60 : (0.04 + rArmRot);
+      const rArmPivotX = -11;
+      const rArmPivotY = -11 + chestBreathY + rArmLiftY;
       ctx.save();
-      ctx.fillStyle = '#1e293b';
-      ctx.strokeStyle = '#0a1628';
-      ctx.lineWidth = 2;
+      ctx.translate(rArmPivotX, rArmPivotY);
+      ctx.rotate(rArmAngle * 0.45);
+      ctx.fillStyle = (rArm && rArm.visual && rArm.visual.primary) || '#334155';
+      ctx.strokeStyle = '#0c162b';
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.arc(-11, -11, 7.5, 0, Math.PI * 2);
+      ctx.moveTo(-10, -8);
+      ctx.lineTo(7, -9);
+      ctx.lineTo(9, 2);
+      ctx.lineTo(-8, 4);
+      ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      ctx.strokeStyle = '#fbbf24';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.arc(-11, -11, 4.4, 0, Math.PI * 2);
-      ctx.stroke();
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(-6, -5, 10, 2.4);
       ctx.restore();
 
-      const rArmAngle = rArmBroken ? 0.58 : (0.04 + rArmRot);
-      drawModularPart(imgRArm, -11, -11, 0.20, 0.28, 0.96, rArmAngle, rArmBroken, 4.9);
-      if (activeSlot === 'rArm' && !rArmBroken && (meleeArc > 0.05 || muzzleGlow > 0.05)) {
-        ctx.save();
-        ctx.translate(-11, -11);
-        ctx.rotate(rArmAngle);
+      drawModularPart(imgRArm, rArmPivotX, rArmPivotY, 0.20, 0.28, 0.98, rArmAngle, rArmBroken, 4.9);
+      if (activeSlot === 'rArm' && !rArmBroken) {
         const acc = (rArm.visual && rArm.visual.accent) || coreColor;
-        if (muzzleGlow > 0.05) {
-          const mg = ctx.createRadialGradient(58, 12, 1, 58, 12, 18 * muzzleGlow);
-          mg.addColorStop(0, '#ffffff');
-          mg.addColorStop(0.4, hexToRgba(acc, 0.95));
-          mg.addColorStop(1, 'rgba(0,0,0,0)');
-          ctx.fillStyle = mg;
-          ctx.beginPath();
-          ctx.arc(58, 12, 18 * muzzleGlow, 0, Math.PI * 2);
-          ctx.fill();
-        }
+        const mx = rArmPivotX + Math.cos(rArmAngle) * 58 - Math.sin(rArmAngle) * 10;
+        const my = rArmPivotY + Math.sin(rArmAngle) * 58 + Math.cos(rArmAngle) * 10;
+        localMuzzleX = mx;
+        localMuzzleY = my;
+        if (aimCharge > 0.05) drawChargeAura(mx, my, acc, aimCharge);
+        if (muzzleGlow > 0.05 || muzzleStar > 0.05) drawMuzzleBlast(mx, my, acc, muzzleGlow, muzzleStar);
         if (meleeArc > 0.05) {
-          ctx.strokeStyle = hexToRgba(acc, 0.92 * meleeArc);
-          ctx.lineWidth = 7 * meleeArc;
+          ctx.save();
+          ctx.translate(rArmPivotX, rArmPivotY);
+          ctx.rotate(rArmAngle);
+          ctx.strokeStyle = hexToRgba(acc, 0.95 * meleeArc);
+          ctx.lineWidth = 9.5 * meleeArc;
           ctx.beginPath();
-          ctx.arc(32, 10, 32, -0.85, 0.85);
+          ctx.arc(34, 10, 38, -0.95, 0.95);
+          ctx.stroke();
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 3.6 * meleeArc;
+          ctx.beginPath();
+          ctx.arc(34, 10, 36, -0.85, 0.85);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // 8. Pulsing Red/Cyan Anime Laser Sightline from Weapon Muzzle to Target!
+      if ((state === 'aim' || opts.showLaser) && opts.laserTarget && !isKO) {
+        const tx = opts.laserTarget.dx;
+        const ty = opts.laserTarget.dy;
+        const laserColor = opts.team === 'enemy' ? '#fb7185' : '#38bdf8';
+        const lPulse = 0.65 + 0.35 * Math.sin(t * 28);
+        ctx.save();
+        ctx.strokeStyle = hexToRgba(laserColor, 0.42 * lPulse);
+        ctx.lineWidth = 7;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(localMuzzleX, localMuzzleY);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        ctx.strokeStyle = hexToRgba('#ef4444', 0.92 * lPulse);
+        ctx.lineWidth = 2.4;
+        ctx.setLineDash([10, 6]);
+        ctx.lineDashOffset = -t * 90;
+        ctx.beginPath();
+        ctx.moveTo(localMuzzleX, localMuzzleY);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.strokeStyle = 'rgba(255,255,255,0.88)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(localMuzzleX, localMuzzleY);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        ctx.translate(tx, ty);
+        ctx.rotate(t * 4.5);
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(0, 0, 14 + Math.sin(t * 18) * 2.5, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.6;
+        for (let k = 0; k < 4; k++) {
+          ctx.rotate(Math.PI / 2);
+          ctx.beginPath();
+          ctx.moveTo(10, 0);
+          ctx.lineTo(20, 0);
           ctx.stroke();
         }
         ctx.restore();
       }
     } else {
       drawArmHD(ctx, lArm, -23, -12, !!broken.lArm, -1, t, lArmRot, activeSlot === 'lArm' ? muzzleGlow : 0, activeSlot === 'lArm' ? meleeArc : 0, mem.color);
-      drawLegsHD(ctx, legs, !!broken.legs, t, !!opts.running);
+      drawLegsHD(ctx, legs, !!broken.legs, t, state === 'charge' || state === 'cooldown');
       drawChassisHD(ctx, optic, mem, t);
       ctx.save();
       ctx.rotate(headTilt);
@@ -586,17 +912,16 @@
         ctx.save();
         for (let s = 0; s < 3; s++) {
           const prog = (tm * 0.9 + s * 0.33 + zi * 0.19) % 1;
-          ctx.globalAlpha = (1 - prog) * 0.55;
+          ctx.globalAlpha = (1 - prog) * 0.58;
           ctx.fillStyle = s % 2 === 0 ? '#334155' : '#64748b';
           ctx.beginPath();
-          ctx.arc(zx + Math.sin(tm * 3 + s * 2) * 5, zy - prog * 24, 4 + prog * 6, 0, Math.PI * 2);
+          ctx.arc(zx + Math.sin(tm * 3 + s * 2) * 5, zy - prog * 26, 4 + prog * 6.5, 0, Math.PI * 2);
           ctx.fill();
         }
-        // Flickering orange-yellow spark
-        if (Math.sin(tm * 18 + zi * 3.1) > 0.35) {
-          ctx.globalAlpha = 0.92;
+        if (Math.sin(tm * 18 + zi * 3.1) > 0.3) {
+          ctx.globalAlpha = 0.94;
           ctx.strokeStyle = '#fde047';
-          ctx.lineWidth = 2;
+          ctx.lineWidth = 2.2;
           ctx.beginPath();
           ctx.moveTo(zx - 6, zy - 4);
           ctx.lineTo(zx + 2, zy + 1);
@@ -610,10 +935,10 @@
     // Hit Flash
     if (opts.hitFlash > 0) {
       ctx.save();
-      ctx.globalAlpha = Math.min(0.82, opts.hitFlash);
+      ctx.globalAlpha = Math.min(0.84, opts.hitFlash);
       ctx.fillStyle = '#fef3c7';
       ctx.beginPath();
-      ctx.ellipse(0, -4, 44, 50, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, -4, 46, 52, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
