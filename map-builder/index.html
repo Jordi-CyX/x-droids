@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>X Droids Studio — Map, Character &amp; Droid Creator</title>
+  <link rel="icon" type="image/png" href="./assets/sprites/crosser.png" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div id="app" class="studio-shell">
+    <!-- TOP STUDIO BAR -->
+    <header class="topbar">
+      <div class="brand-group">
+        <div class="brand-badge">X DROIDS</div>
+        <div class="brand-sub">Studio <span class="schema-pill">Alpha 1.1</span></div>
+      </div>
+
+      <!-- 3-TAB STUDIO SWITCHER -->
+      <nav class="studio-tabs" role="tablist" aria-label="X Droids Studio Tabs">
+        <button class="studio-tab active" data-studio-tab="map" role="tab" aria-selected="true" type="button">🗺 Map Builder</button>
+        <button class="studio-tab" data-studio-tab="character" role="tab" aria-selected="false" type="button">👤 Character Creator</button>
+        <button class="studio-tab" data-studio-tab="droid" role="tab" aria-selected="false" type="button">🤖 Droid Creator</button>
+      </nav>
+
+      <!-- GLOBAL UNIFIED STUDIO ACTIONS -->
+      <div class="topbar-controls">
+        <div class="btn-group">
+          <button id="btn-import" class="action-btn" type="button">Import</button>
+          <button id="btn-copy" class="action-btn" type="button">Copy JSON</button>
+          <button id="btn-export" class="action-btn primary" type="button">Export JSON</button>
+        </div>
+        <span id="autosave-status" class="autosave-pill" title="Autosaved in browser localStorage">Saved</span>
+      </div>
+    </header>
+
+    <!-- ============================================================ -->
+    <!-- TAB 1: MAP BUILDER                                           -->
+    <!-- ============================================================ -->
+    <section id="tab-map" class="studio-tab-panel">
+      <!-- MAP SUB-TOOLBAR -->
+      <div class="map-subbar">
+        <div class="subbar-group">
+          <label class="select-wrap" title="Load Map Preset">
+            <span class="sr-only">Preset</span>
+            <select id="preset-select" class="ctrl-select">
+              <option value="starter-town">Starter Town — Droid Plaza</option>
+              <option value="sunlit-meadow">Sunlit Meadow Route</option>
+              <option value="__new__">+ New Blank Map…</option>
+            </select>
+          </label>
+
+          <div class="mode-switch" role="group" aria-label="Editor or Play-Test Mode">
+            <button id="btn-mode-edit" class="mode-btn active" type="button">EDIT</button>
+            <button id="btn-mode-play" class="mode-btn play" type="button">▶ PLAY TEST</button>
+          </div>
+        </div>
+
+        <div class="subbar-group">
+          <div class="btn-group">
+            <button id="btn-undo" class="icon-btn" title="Undo (Ctrl+Z)" type="button">↶</button>
+            <button id="btn-redo" class="icon-btn" title="Redo (Ctrl+Y)" type="button">↷</button>
+          </div>
+
+          <div class="btn-group zoom-group" title="Canvas Zoom">
+            <button class="zoom-btn" data-zoom="2" type="button">2×</button>
+            <button class="zoom-btn active" data-zoom="3" type="button">3×</button>
+            <button class="zoom-btn" data-zoom="4" type="button">4×</button>
+          </div>
+
+          <div class="btn-group">
+            <button id="btn-toggle-grid" class="toggle-btn" title="Toggle Tile Grid" type="button">Grid</button>
+            <button id="btn-toggle-col" class="toggle-btn" title="Toggle Collision Overlay" type="button">Col</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- MOBILE PANEL SWITCHER (hidden on desktop) -->
+      <nav class="mobile-tabs" aria-label="Mobile Workspace Tabs">
+        <button class="mobile-tab active" data-panel="canvas" type="button">Canvas</button>
+        <button class="mobile-tab" data-panel="palette" type="button">Tiles &amp; Tools</button>
+        <button class="mobile-tab" data-panel="inspector" type="button">Inspector</button>
+      </nav>
+
+      <!-- MAIN 3-COLUMN MAP WORKSPACE -->
+      <main class="workspace" data-mobile-panel="canvas">
+        <!-- LEFT SIDEBAR -->
+        <aside class="panel left-panel" id="left-panel">
+          <section class="panel-block">
+            <div class="panel-title">Tools</div>
+            <div class="tool-grid" id="tool-grid">
+              <button class="tool-btn active" data-tool="paint" title="Paint (B)" type="button"><span class="k">B</span>Paint</button>
+              <button class="tool-btn" data-tool="rect" title="Rect Fill (R)" type="button"><span class="k">R</span>Rect</button>
+              <button class="tool-btn" data-tool="fill" title="Flood Fill (G)" type="button"><span class="k">G</span>Fill</button>
+              <button class="tool-btn" data-tool="pick" title="Eyedropper (I)" type="button"><span class="k">I</span>Pick</button>
+              <button class="tool-btn" data-tool="erase" title="Erase (E)" type="button"><span class="k">E</span>Erase</button>
+              <button class="tool-btn" data-tool="select" title="Select Entity (V)" type="button"><span class="k">V</span>Select</button>
+            </div>
+          </section>
+
+          <section class="panel-block">
+            <div class="panel-title">Active Layer</div>
+            <div class="layer-grid" id="layer-grid">
+              <button class="layer-btn active" data-layer="ground" type="button">Ground</button>
+              <button class="layer-btn" data-layer="objects" type="button">Objects</button>
+              <button class="layer-btn" data-layer="entities" type="button">Entities</button>
+              <button class="layer-btn" data-layer="collision" type="button">Collision</button>
+            </div>
+          </section>
+
+          <section class="panel-block palette-block">
+            <div class="panel-title-row">
+              <span class="panel-title" id="palette-heading">Ground Tiles (32-Bit GBA)</span>
+              <button id="btn-auto-col" class="mini-btn hidden" type="button" title="Recompute collision from solids">Auto</button>
+            </div>
+            <div class="palette-grid" id="palette-grid"></div>
+          </section>
+        </aside>
+
+        <!-- CENTER CANVAS STAGE -->
+        <section class="stage-wrap" id="stage-wrap">
+          <div class="canvas-scroller" id="canvas-scroller">
+            <div class="canvas-frame">
+              <canvas id="map-canvas" width="768" height="512"></canvas>
+
+              <!-- PLAY-TEST HUD -->
+              <div id="play-hud" class="play-hud hidden">
+                <div class="play-banner">
+                  <span><b>PLAY TEST</b> · Walk: Arrows/WASD · Talk: Space</span>
+                  <div class="play-cast-pickers">
+                    <label>Hero:
+                      <select id="play-hero-select" class="mini-select"></select>
+                    </label>
+                    <label>Companion:
+                      <select id="play-companion-select" class="mini-select"></select>
+                    </label>
+                  </div>
+                </div>
+                <div id="play-toast" class="play-toast hidden"></div>
+
+                <!-- AUTHENTIC 32-BIT GBA GOLDEN DIALOGUE BOX -->
+                <div id="gba-dialogue" class="gba-dialogue hidden" role="dialog" aria-live="polite">
+                  <div class="gba-dialogue-inner">
+                    <div class="gba-portrait-frame">
+                      <canvas id="gba-portrait-canvas" width="96" height="96"></canvas>
+                    </div>
+                    <div class="gba-dialogue-body">
+                      <div id="gba-dialogue-speaker" class="gba-speaker">Kai</div>
+                      <div id="gba-dialogue-text" class="gba-text">Ready to test Crosser at the Arena?</div>
+                      <div id="gba-dialogue-battle" class="gba-battle-badge hidden">⚔ X DROID BATTLE TRIGGER</div>
+                    </div>
+                    <div class="gba-next-tri" aria-hidden="true">▶</div>
+                  </div>
+                </div>
+
+                <!-- MOBILE PLAY-TEST TOUCH CONTROLS -->
+                <div class="touch-controls">
+                  <div class="dpad">
+                    <button class="dpad-btn up" data-dir="up" type="button">▲</button>
+                    <button class="dpad-btn left" data-dir="left" type="button">◀</button>
+                    <button class="dpad-btn right" data-dir="right" type="button">▶</button>
+                    <button class="dpad-btn down" data-dir="down" type="button">▼</button>
+                  </div>
+                  <button id="btn-touch-a" class="touch-a-btn" type="button">A<br /><span>TALK</span></button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <footer class="statusbar">
+            <span id="status-coords">Tile: —</span>
+            <span id="status-selection">Layer: GROUND · Sunlit Grass</span>
+            <span id="status-mapsize">24×16 (16px · 2×)</span>
+          </footer>
+        </section>
+
+        <!-- RIGHT SIDEBAR: INSPECTOR -->
+        <aside class="panel right-panel" id="right-panel">
+          <section class="panel-block">
+            <div class="panel-title">Map Metadata</div>
+            <div class="form-stack">
+              <label class="field">
+                <span>Map ID</span>
+                <input id="meta-id" type="text" value="starter-town" />
+              </label>
+              <label class="field">
+                <span>Display Name</span>
+                <input id="meta-name" type="text" value="Starter Town — Droid Plaza" />
+              </label>
+              <label class="field">
+                <span>Theme</span>
+                <select id="meta-theme">
+                  <option value="town-day">Town — Sunlit Day</option>
+                  <option value="meadow-day">Meadow — Open Route</option>
+                  <option value="arena-plaza">Arena — Championship</option>
+                  <option value="lab-interior">LAB — Workshop</option>
+                </select>
+              </label>
+              <div class="field-row">
+                <label class="field">
+                  <span>Width</span>
+                  <input id="meta-width" type="number" min="8" max="48" value="24" />
+                </label>
+                <label class="field">
+                  <span>Height</span>
+                  <input id="meta-height" type="number" min="8" max="36" value="16" />
+                </label>
+                <button id="btn-resize" class="action-btn compact" type="button">Resize</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel-block inspector-block">
+            <div class="panel-title-row">
+              <span class="panel-title">Entity Inspector</span>
+              <span id="entity-count" class="count-pill">0</span>
+            </div>
+
+            <div id="entity-empty" class="empty-hint">
+              Click any entity on the map (or select one below) to edit its dialogue, custom character sprite, warp destination, or battle squad.
+            </div>
+
+            <div id="entity-form" class="form-stack hidden">
+              <div class="ent-header">
+                <span id="ent-type-badge" class="type-badge">NPC</span>
+                <span id="ent-coords-badge" class="coords-badge">(11, 6)</span>
+              </div>
+
+              <label class="field">
+                <span>Name / Label</span>
+                <input id="ent-name" type="text" />
+              </label>
+
+              <div id="ent-npc-fields" class="form-stack hidden">
+                <div class="field-row">
+                  <label class="field">
+                    <span>Character / Sprite</span>
+                    <select id="ent-sprite"></select>
+                  </label>
+                  <label class="field">
+                    <span>Facing</span>
+                    <select id="ent-facing">
+                      <option value="down">Down</option>
+                      <option value="up">Up</option>
+                      <option value="left">Left</option>
+                      <option value="right">Right</option>
+                    </select>
+                  </label>
+                </div>
+                <label class="field">
+                  <span>Dialogue Text</span>
+                  <textarea id="ent-dialogue" rows="3"></textarea>
+                </label>
+                <label class="check-field">
+                  <input id="ent-battle" type="checkbox" />
+                  <span>Starts X Droid Battle</span>
+                </label>
+                <div id="ent-squad-wrap" class="form-stack">
+                  <label class="field">
+                    <span>Enemy Droid Squad</span>
+                    <input id="ent-squad" type="text" placeholder="e.g. Zeta, Grave" />
+                  </label>
+                  <div class="field-row">
+                    <select id="ent-squad-picker" class="ctrl-select" style="flex:1"></select>
+                    <button id="ent-squad-add" class="action-btn compact" type="button">+ Add Droid</button>
+                  </div>
+                </div>
+              </div>
+
+              <div id="ent-warp-fields" class="form-stack hidden">
+                <label class="field">
+                  <span>Target Map ID</span>
+                  <input id="ent-target-map" type="text" placeholder="lab-interior" />
+                </label>
+                <div class="field-row">
+                  <label class="field">
+                    <span>Target X</span>
+                    <input id="ent-target-x" type="number" min="0" max="48" />
+                  </label>
+                  <label class="field">
+                    <span>Target Y</span>
+                    <input id="ent-target-y" type="number" min="0" max="36" />
+                  </label>
+                </div>
+              </div>
+
+              <div id="ent-arena-fields" class="form-stack hidden">
+                <label class="field">
+                  <span>Arena Squad Tag</span>
+                  <input id="ent-arena-squad" type="text" placeholder="e.g. Zeta, Grave &amp; Crosser" />
+                </label>
+              </div>
+
+              <button id="btn-delete-entity" class="danger-btn" type="button">Delete Entity</button>
+            </div>
+          </section>
+
+          <section class="panel-block entity-list-block">
+            <div class="panel-title">Map Entities</div>
+            <div id="entity-list" class="entity-list"></div>
+          </section>
+        </aside>
+      </main>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- TAB 2: CHARACTER CREATOR                                     -->
+    <!-- ============================================================ -->
+    <section id="tab-character" class="studio-tab-panel hidden">
+      <div class="creator-workspace">
+        <!-- LEFT: SAVED CHARACTER LIBRARY -->
+        <aside class="panel creator-left">
+          <div class="panel-block">
+            <div class="panel-title-row">
+              <span class="panel-title">Studio Cast</span>
+              <button id="cc-btn-new" class="mini-btn" type="button">+ New</button>
+            </div>
+            <div id="cc-library-list" class="studio-card-list"></div>
+          </div>
+        </aside>
+
+        <!-- CENTER: LIVE DUAL PREVIEW (96x96 PORTRAIT IN GOLDEN GBA DIALOGUE BOX + OVERWORLD SPRITE) -->
+        <section class="creator-stage char-stage">
+          <div class="stage-header-bar">
+            <div class="stage-title">32-Bit GBA Character Preview</div>
+            <span id="cc-status-badge" class="status-pill">Live Preview</span>
+          </div>
+
+          <div class="char-preview-stack">
+            <!-- Overworld Grass Tile Sprite Stage -->
+            <div class="overworld-preview-card">
+              <div class="preview-label-row">
+                <span class="preview-label">OVERWORLD SPRITE (32×40)</span>
+                <button id="cc-walk-toggle" class="mini-btn active" type="button">Walk: ON</button>
+              </div>
+              <div class="grass-preview-frame">
+                <canvas id="cc-sprite-canvas" width="160" height="128"></canvas>
+              </div>
+            </div>
+
+            <!-- Authentic Golden GBA Dialogue Box Preview -->
+            <div class="gba-dialogue-preview-wrap">
+              <div class="preview-label-row">
+                <span class="preview-label">96×96 ANIME DIALOGUE PORTRAIT</span>
+              </div>
+              <div class="gba-dialogue static-preview">
+                <div class="gba-dialogue-inner">
+                  <div class="gba-portrait-frame">
+                    <canvas id="cc-portrait-canvas" width="96" height="96"></canvas>
+                  </div>
+                  <div class="gba-dialogue-body">
+                    <div id="cc-dialogue-speaker" class="gba-speaker">Riku · Rival</div>
+                    <div id="cc-dialogue-text" class="gba-text">My custom X Droid is tuned and ready for the Arena!</div>
+                  </div>
+                  <div class="gba-next-tri" aria-hidden="true">▶</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="creator-action-bar">
+            <button id="cc-btn-random" class="action-btn" type="button">🎲 Randomize</button>
+            <button id="cc-btn-save" class="action-btn primary" type="button">💾 Save to Studio</button>
+            <button id="cc-btn-use-hero" class="action-btn gold" type="button">★ Use as Play-Test Hero</button>
+            <button id="cc-btn-place" class="action-btn" type="button">📍 Place on Map</button>
+            <button id="cc-btn-delete" class="danger-btn compact-danger" type="button">Delete</button>
+          </div>
+        </section>
+
+        <!-- RIGHT: CHARACTER CONTROLS -->
+        <aside class="panel creator-right">
+          <section class="panel-block">
+            <div class="panel-title">Identity &amp; Style</div>
+            <div class="form-stack">
+              <div class="field-row">
+                <label class="field">
+                  <span>Name</span>
+                  <input id="cc-name" type="text" value="Riku" />
+                </label>
+                <label class="field">
+                  <span>Role</span>
+                  <select id="cc-role">
+                    <option value="Hero">Hero</option>
+                    <option value="Rival">Rival</option>
+                    <option value="Mechanic">Mechanic</option>
+                    <option value="Researcher">Researcher</option>
+                    <option value="Townsfolk">Townsfolk</option>
+                  </select>
+                </label>
+              </div>
+              <div class="field-row">
+                <label class="field">
+                  <span>Headgear / Hair</span>
+                  <select id="cc-headgear">
+                    <option value="cap">Tactical Cap Hero</option>
+                    <option value="goggles">Pilot Goggles Mechanic</option>
+                    <option value="spiky">Spiky Rival</option>
+                    <option value="bob">Sleek Bob Trainer</option>
+                    <option value="headband">Lab Researcher</option>
+                    <option value="hood">Street Hood Scout</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Expression</span>
+                  <select id="cc-expression">
+                    <option value="smile">Warm Smile</option>
+                    <option value="smirk">Confident Smirk</option>
+                    <option value="focused">Focused</option>
+                    <option value="surprised">Surprised</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel-block">
+            <div class="panel-title">32-Bit GBA Palette</div>
+            <div class="paint-mode-toggle" role="group" aria-label="Character Color Mode">
+              <button id="cc-color-original" class="paint-mode-btn active" type="button">Original Palette</button>
+              <button id="cc-color-custom" class="paint-mode-btn" type="button">Custom Paint</button>
+            </div>
+            <div id="cc-custom-paint-wrap" class="form-stack dimmed">
+              <div class="color-group">
+                <div class="color-label-row"><span>Hair Color</span><input id="cc-hair-color" type="color" value="#24344d" /></div>
+                <div id="cc-hair-swatches" class="swatch-row"></div>
+              </div>
+              <div class="color-group">
+                <div class="color-label-row"><span>Skin Tone</span><input id="cc-skin-color" type="color" value="#f4c9a1" /></div>
+                <div id="cc-skin-swatches" class="swatch-row"></div>
+              </div>
+              <div class="color-group">
+                <div class="color-label-row"><span>Jacket / Outfit</span><input id="cc-jacket-color" type="color" value="#c84638" /></div>
+                <div id="cc-jacket-swatches" class="swatch-row"></div>
+              </div>
+              <div class="color-group">
+                <div class="color-label-row"><span>Trim / Accent</span><input id="cc-trim-color" type="color" value="#f5bd2e" /></div>
+                <div id="cc-trim-swatches" class="swatch-row"></div>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel-block">
+            <div class="panel-title">Default Dialogue Line</div>
+            <div class="form-stack">
+              <label class="field">
+                <textarea id="cc-dialogue" rows="3"></textarea>
+              </label>
+            </div>
+          </section>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- TAB 3: DROID CREATOR (EMERALD HEX-GRID WORKSHOP)             -->
+    <!-- ============================================================ -->
+    <section id="tab-droid" class="studio-tab-panel hidden">
+      <div class="creator-workspace droid-workspace">
+        <!-- LEFT: SAVED DROID LIBRARY -->
+        <aside class="panel creator-left">
+          <div class="panel-block">
+            <div class="panel-title-row">
+              <span class="panel-title">X Droids Roster</span>
+              <button id="dc-btn-new" class="mini-btn" type="button">+ New</button>
+            </div>
+            <div id="dc-library-list" class="studio-card-list"></div>
+          </div>
+
+          <div class="panel-block">
+            <div class="panel-title">Load Starter Preset</div>
+            <div class="preset-btn-row">
+              <button class="action-btn" data-starter-preset="crosser" type="button">Crosser</button>
+              <button class="action-btn" data-starter-preset="zeta" type="button">Zeta</button>
+              <button class="action-btn" data-starter-preset="grave" type="button">Grave</button>
+            </div>
+          </div>
+        </aside>
+
+        <!-- CENTER: EMERALD HEX-GRID WORKSHOP STAGE -->
+        <section class="creator-stage emerald-hex-stage">
+          <div class="stage-header-bar">
+            <div class="stage-title">
+              <span>X DROIDS STUDIO · MODULAR FRAME BAY</span>
+              <span id="dc-role-badge" class="role-badge">RANGED</span>
+            </div>
+            <span id="dc-status-badge" class="status-pill">32-Bit GBA Live</span>
+          </div>
+
+          <div class="droid-stage-grid">
+            <!-- Battle Sprite + Field Sprite -->
+            <div class="droid-visual-col">
+              <div class="droid-battle-bay">
+                <canvas id="dc-battle-canvas" width="256" height="256"></canvas>
+              </div>
+              <div class="droid-bottom-row">
+                <div class="droid-field-bay">
+                  <div class="preview-label">OVERWORLD (32×40)</div>
+                  <canvas id="dc-field-canvas" width="96" height="96"></canvas>
+                </div>
+                <div class="part-break-box">
+                  <div class="preview-label">TEST PART-BREAK (EXOSKELETON)</div>
+                  <div class="break-btn-grid">
+                    <button class="break-btn" data-break="hd" type="button">Break HD</button>
+                    <button class="break-btn" data-break="ra" type="button">Break RA</button>
+                    <button class="break-btn" data-break="la" type="button">Break LA</button>
+                    <button class="break-btn" data-break="lg" type="button">Break LG</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Live GBA Green Tube HP Bars & Stats -->
+            <div class="droid-stats-col">
+              <div class="gba-stats-card">
+                <div class="preview-label">MODULAR PART HP (GBA TUBES)</div>
+                <div id="dc-hp-bars" class="gba-hp-list"></div>
+
+                <div class="summary-stat-row">
+                  <div class="summary-stat"><span>TOTAL HP</span><b id="dc-stat-hp">186</b></div>
+                  <div class="summary-stat"><span>ATK PWR</span><b id="dc-stat-atk">68</b></div>
+                  <div class="summary-stat"><span>SPEED</span><b id="dc-stat-spd">63</b></div>
+                </div>
+
+                <div class="preview-label" style="margin-top:8px;">SIGNATURE MOVES</div>
+                <div id="dc-moves-list" class="moves-grid"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="creator-action-bar">
+            <button id="dc-btn-random" class="action-btn" type="button">🎲 Randomize</button>
+            <button id="dc-btn-save" class="action-btn primary" type="button">💾 Save Droid to Studio</button>
+            <button id="dc-btn-use-companion" class="action-btn gold" type="button">★ Set as Play-Test Companion</button>
+            <button id="dc-btn-export" class="action-btn" type="button">⬇ Export Droid JSON</button>
+            <button id="dc-btn-delete" class="danger-btn compact-danger" type="button">Delete</button>
+          </div>
+        </section>
+
+        <!-- RIGHT: MODULAR PARTS & ARMOR COLORS -->
+        <aside class="panel creator-right">
+          <section class="panel-block">
+            <div class="panel-title">Droid Identity</div>
+            <div class="form-stack">
+              <div class="field-row">
+                <label class="field">
+                  <span>Droid Name</span>
+                  <input id="dc-name" type="text" value="Volt-Rex" />
+                </label>
+                <label class="field">
+                  <span>Role</span>
+                  <select id="dc-role">
+                    <option value="Ranged">Ranged</option>
+                    <option value="Melee">Melee</option>
+                    <option value="Tank">Tank</option>
+                    <option value="Support">Support</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel-block">
+            <div class="panel-title">Modular Parts (HD / LA / RA / LG)</div>
+            <div class="form-stack">
+              <label class="field">
+                <span>HD — Head Unit</span>
+                <select id="dc-part-hd"></select>
+              </label>
+              <label class="field">
+                <span>LA — Left Arm</span>
+                <select id="dc-part-la"></select>
+              </label>
+              <label class="field">
+                <span>RA — Right Arm</span>
+                <select id="dc-part-ra"></select>
+              </label>
+              <label class="field">
+                <span>LG — Leg Frame</span>
+                <select id="dc-part-lg"></select>
+              </label>
+            </div>
+          </section>
+
+          <section class="panel-block">
+            <div class="panel-title">Armor &amp; Visor Finish</div>
+            <div class="paint-mode-toggle" role="group" aria-label="Color Mode">
+              <button id="dc-color-original" class="paint-mode-btn active" type="button">Original Palette</button>
+              <button id="dc-color-custom" class="paint-mode-btn" type="button">Custom Paint</button>
+            </div>
+            <div id="dc-custom-paint-wrap" class="form-stack dimmed">
+              <div class="color-group">
+                <div class="color-label-row"><span>Primary Armor</span><input id="dc-primary-color" type="color" value="#e86e24" /></div>
+                <div id="dc-primary-swatches" class="swatch-row"></div>
+              </div>
+              <div class="color-group">
+                <div class="color-label-row"><span>Secondary Trim</span><input id="dc-secondary-color" type="color" value="#253e73" /></div>
+                <div id="dc-secondary-swatches" class="swatch-row"></div>
+              </div>
+              <div class="color-group">
+                <div class="color-label-row"><span>Visor Glow</span><input id="dc-visor-color" type="color" value="#3bf2e6" /></div>
+                <div id="dc-visor-swatches" class="swatch-row"></div>
+              </div>
+            </div>
+          </section>
+        </aside>
+      </div>
+    </section>
+  </div>
+
+  <!-- IMPORT JSON MODAL -->
+  <div id="modal-import" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Import X Droids Studio / Map JSON</h3>
+        <button class="modal-close" data-close="modal-import" type="button">✕</button>
+      </div>
+      <p class="modal-sub">Paste unified Alpha 1.1 Studio JSON (map + characters + droids) or a single-map JSON file:</p>
+      <input id="import-file" type="file" accept=".json,application/json" class="file-input" />
+      <textarea id="import-textarea" rows="10" placeholder='{"version":"1.1","map":{...},"characters":[...],"droids":[...]}'></textarea>
+      <div id="import-error" class="error-msg hidden"></div>
+      <div class="modal-actions">
+        <button class="action-btn" data-close="modal-import" type="button">Cancel</button>
+        <button id="btn-confirm-import" class="action-btn primary" type="button">Load Studio JSON</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- NEW BLANK MAP MODAL -->
+  <div id="modal-new" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card small">
+      <div class="modal-header">
+        <h3>New Blank Map</h3>
+        <button class="modal-close" data-close="modal-new" type="button">✕</button>
+      </div>
+      <div class="form-stack">
+        <label class="field">
+          <span>Map ID</span>
+          <input id="new-id" type="text" value="custom-route-1" />
+        </label>
+        <label class="field">
+          <span>Display Name</span>
+          <input id="new-name" type="text" value="Custom Route 01" />
+        </label>
+        <div class="field-row">
+          <label class="field">
+            <span>Width</span>
+            <input id="new-width" type="number" min="8" max="48" value="24" />
+          </label>
+          <label class="field">
+            <span>Height</span>
+            <input id="new-height" type="number" min="8" max="36" value="16" />
+          </label>
+        </div>
+        <label class="field">
+          <span>Base Fill Tile</span>
+          <select id="new-fill">
+            <option value="grass">Sunlit Grass</option>
+            <option value="cobble">Cobble Plaza</option>
+            <option value="sandstone">Sandstone Path</option>
+            <option value="arena_sand">Arena Sand</option>
+          </select>
+        </label>
+      </div>
+      <div class="modal-actions">
+        <button class="action-btn" data-close="modal-new" type="button">Cancel</button>
+        <button id="btn-confirm-new" class="action-btn primary" type="button">Create Map</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
