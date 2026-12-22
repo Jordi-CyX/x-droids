@@ -1,4 +1,4 @@
-// X Droids Alpha 1.1 — 100% Real 32-Bit GBA Pixel-Art PNG Asset Loader
+// X Droids Alpha 1.2 — 100% Real 32-Bit GBA Pixel-Art PNG Asset Loader
 // Loads verified map-builder PNGs + indoor/battle/Maya PNGs + true 8-dir walk & NPC idle PNG sheets.
 
 export const TILE_SIZE = 16;
@@ -204,6 +204,18 @@ export async function loadAllAssets() {
     add(`d:exo:${slot}`, `${MB}/droids/exo/${slot}.png`);
   }
 
+  // 32-Bit GBA Pixel-Art Battle FX Spritesheets
+  const FX = "assets/game/fx";
+  add("fx:muzzle_flash", `${FX}/muzzle_flash.png`);
+  add("fx:proj_bolt", `${FX}/proj_bolt.png`);
+  add("fx:proj_missile", `${FX}/proj_missile.png`);
+  add("fx:proj_beam", `${FX}/proj_beam.png`);
+  add("fx:slash_arc", `${FX}/slash_arc.png`);
+  add("fx:impact_boom", `${FX}/impact_boom.png`);
+  add("fx:hit_sparks", `${FX}/hit_sparks.png`);
+  add("fx:dust_puff", `${FX}/dust_puff.png`);
+  add("fx:repair_pulse", `${FX}/repair_pulse.png`);
+
   const entries = await Promise.all(
     manifest.map(async ([k, p]) => [k, await loadImage(p)])
   );
@@ -275,8 +287,20 @@ export async function loadAllAssets() {
     colosseum: raw["bg:colosseum"],
   };
 
+  const fx = {
+    muzzleFlash: sliceIdleSheet(raw["fx:muzzle_flash"], 3, 48, 48),
+    projBolt: raw["fx:proj_bolt"],
+    projMissile: raw["fx:proj_missile"],
+    projBeam: raw["fx:proj_beam"],
+    slashArc: sliceIdleSheet(raw["fx:slash_arc"], 3, 64, 64),
+    impactBoom: sliceIdleSheet(raw["fx:impact_boom"], 5, 64, 64),
+    hitSparks: sliceIdleSheet(raw["fx:hit_sparks"], 3, 48, 48),
+    dustPuff: sliceIdleSheet(raw["fx:dust_puff"], 3, 32, 32),
+    repairPulse: sliceIdleSheet(raw["fx:repair_pulse"], 3, 64, 64),
+  };
+
   const emblems = { aiCore: raw["emblem:ai_core"] };
-  return { ground, edges, objects, portraits, sprites, droids, backgrounds, emblems };
+  return { ground, edges, objects, portraits, sprites, droids, backgrounds, emblems, fx };
 }
 
 // Cache composited 128x128 modular droid PNGs for crisp 60fps battle & deck rendering

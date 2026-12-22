@@ -38,10 +38,10 @@ export const ARCHETYPES = {
     starter: true,
     accent: "#dc2626",
     parts: {
-      hd: { name: "Horned Helm", hp: 66, power: 40, acc: 86, style: "missile", moveName: "MORTAR BARRAGE", type: "Ranged" },
-      la: { name: "Tower Buckler", hp: 62, power: 38, acc: 89, style: "bash", moveName: "SHIELD CRUSH", type: "Melee" },
-      ra: { name: "Heavy Gatling", hp: 60, power: 42, acc: 88, style: "rifle", moveName: "GATLING STORM", type: "Ranged" },
-      lg: { name: "Fortress Wheels", hp: 70, speed: 0.72, evade: 8, type: "Wheeled" },
+      hd: { name: "Horned Helm", hp: 78, power: 40, acc: 86, style: "missile", moveName: "MORTAR BARRAGE", type: "Ranged" },
+      la: { name: "Tower Buckler", hp: 68, power: 38, acc: 89, style: "bash", moveName: "SHIELD CRUSH", type: "Melee" },
+      ra: { name: "Heavy Gatling", hp: 66, power: 42, acc: 88, style: "rifle", moveName: "GATLING STORM", type: "Ranged" },
+      lg: { name: "Fortress Wheels", hp: 76, speed: 0.80, evade: 10, type: "Wheeled" },
     },
   },
   valkyr: {

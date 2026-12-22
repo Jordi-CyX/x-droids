@@ -431,10 +431,20 @@ html, body {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
   margin-bottom: 8px;
   font-size: 12px;
   font-weight: 900;
   color: #b45309;
+}
+#battle-cmd-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#btn-cycle-target {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .battle-cmd-buttons {
@@ -645,11 +655,71 @@ html, body {
   .bay-layout {
     grid-template-columns: 1fr;
   }
+  #overworld-hud {
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+  }
+  .hud-left {
+    display: contents;
+  }
+  .hud-zone {
+    order: 1;
+    font-size: 11px;
+    padding: 4px 8px;
+  }
+  .hud-right {
+    order: 2;
+    margin-left: auto;
+    gap: 5px;
+  }
   .hud-objective {
-    display: none;
+    display: block;
+    order: 3;
+    flex: 1 0 100%;
+    font-size: 11px;
+    padding: 4px 8px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .skip-btn {
+    top: 10px;
+    right: 10px;
+    font-size: 11px;
+    padding: 5px 9px;
+  }
+  #battle-cmd {
+    bottom: 6px;
+    width: calc(100vw - 12px);
+    padding: 6px 8px;
+    border-width: 3px;
+  }
+  .battle-cmd-header {
+    margin-bottom: 5px;
+    font-size: 11px;
   }
   .battle-cmd-buttons {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 5px;
+  }
+  .cmd-btn {
+    padding: 6px 6px;
+    border-width: 2px;
+    box-shadow: 0 2px 0 #0f172a;
+  }
+  .cmd-slot {
+    font-size: 9px;
+  }
+  .cmd-name {
+    font-size: 10px;
+    line-height: 1.15;
+  }
+  .cmd-meta {
+    font-size: 9px;
   }
   .dlg-portrait {
     width: 64px;

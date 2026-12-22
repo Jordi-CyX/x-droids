@@ -87,7 +87,10 @@ let state = defaultState();
 
 function saveState() {
   try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify({ ...state, scene: overworld?.scene || state.scene }));
+    const playerPos = overworld
+      ? { x: Math.round(overworld.player.x), y: Math.round(overworld.player.y), dir: overworld.player.dir }
+      : state.playerPos || null;
+    localStorage.setItem(SAVE_KEY, JSON.stringify({ ...state, scene: overworld?.scene || state.scene, playerPos }));
   } catch {}
 }
 
@@ -542,6 +545,17 @@ function startBattle(meta) {
   ui.battleCmd.classList.add("hidden");
   audioPlay("crossbattle", true);
 
+  const updateTargetBtn = (foes, selectedId) => {
+    ui.btnCycleTarget.classList.toggle("hidden", foes.length <= 1);
+    if (foes.length <= 1) return;
+    const idx = Math.max(0, foes.findIndex((f) => f.id === selectedId)) + 1;
+    const isTouchOrNarrow =
+      window.innerWidth <= 640 || (window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+    ui.btnCycleTarget.textContent = isTouchOrNarrow
+      ? `TARGET: ${idx}/${foes.length} ▸`
+      : `TARGET ${idx}/${foes.length} (TAB) ▸`;
+  };
+
   battle = new BattleEngine(
     assets,
     {
@@ -550,12 +564,23 @@ function startBattle(meta) {
       enemyTamerName: meta.enemyTamerName,
       playerTeam: meta.playerTeam,
       enemyTeam: meta.enemyTeam,
+      isRivalTutorial: meta.type === "rival",
     },
     {
       onSfx: (s) => audioSfx(s),
-      onShowCommand: (droid, foes) => {
-        ui.battleCmdTitle.textContent = `${droid.name.toUpperCase()} — CHOOSE PART (1 / 2 / 3)`;
-        ui.btnCycleTarget.classList.toggle("hidden", foes.length <= 1);
+      onHpDrain: (ms) => {
+        try { window.XD_AUDIO?.playHpDrainSfx(ms); } catch {}
+      },
+      onTargetChanged: (selectedId) => {
+        if (!battle) return;
+        updateTargetBtn(battle.getLiving("enemy"), selectedId);
+      },
+      onShowCommand: (droid, foes, selectedId) => {
+        const isNarrow = window.innerWidth <= 640;
+        ui.battleCmdTitle.textContent = isNarrow
+          ? `${droid.name.toUpperCase()} — PICK PART`
+          : `${droid.name.toUpperCase()} — CHOOSE PART (1 / 2 / 3)`;
+        updateTargetBtn(foes, selectedId);
         ui.battleCmdBtns.innerHTML = "";
         const slots = [
           ["hd", "1 • HEAD"],
@@ -594,16 +619,49 @@ function handleBattleEnd(won) {
     audioSfx("victory");
     ui.resultTitle.textContent = "CROSSBATTLE VICTORY!";
     const lootList = [];
-    const pool = activeBattleMeta.lootPool || ["zeta"];
+    const pool = [...new Set(activeBattleMeta.lootPool || ["zeta"])];
     const slots = ["hd", "la", "ra", "lg"];
-    for (let i = 0; i < 2; i++) {
-      const arch = pool[i % pool.length];
-      const slot = slots[Math.floor(Math.random() * slots.length)];
-      if (!state.inventory[slot].includes(arch)) {
-        state.inventory[slot].push(arch);
+    const shuffle = (arr) => {
+      const copy = [...arr];
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
       }
-      const st = getPartStats(arch, slot);
-      lootList.push(`NEW PART: ${ARCHETYPES[arch].name} ${st.name} (${slot.toUpperCase()})`);
+      return copy;
+    };
+
+    const unowned = [];
+    const owned = [];
+    for (const arch of pool) {
+      for (const slot of slots) {
+        if (!state.inventory[slot].includes(arch)) unowned.push({ arch, slot, isNew: true });
+        else owned.push({ arch, slot, isNew: false });
+      }
+    }
+
+    const picked = [];
+    const usedSlots = new Set();
+    const tryPick = (candidates) => {
+      for (const c of shuffle(candidates)) {
+        if (picked.length >= 2) break;
+        // Never pick two identical (arch, slot) drops, and avoid repeating the same slot in one victory
+        if (picked.some((p) => p.arch === c.arch && p.slot === c.slot)) continue;
+        if (usedSlots.has(c.slot) && candidates.some((x) => !usedSlots.has(x.slot))) continue;
+        picked.push(c);
+        usedSlots.add(c.slot);
+      }
+    };
+    tryPick(unowned);
+    if (picked.length < 2) tryPick(owned);
+
+    for (const item of picked) {
+      const st = getPartStats(item.arch, item.slot);
+      if (item.isNew) {
+        state.inventory[item.slot].push(item.arch);
+        lootList.push(`NEW PART: ${ARCHETYPES[item.arch].name} ${st.name} (${item.slot.toUpperCase()})`);
+      } else {
+        lootList.push(`SPARE PART (OWNED): ${ARCHETYPES[item.arch].name} ${st.name} (${item.slot.toUpperCase()})`);
+      }
     }
 
     if (activeBattleMeta.type === "rival") {
@@ -672,18 +730,21 @@ function renderCutscene(ctx, W, H) {
   const beat = INTRO_CUTSCENE_BEATS[cutsceneIndex] || INTRO_CUTSCENE_BEATS[0];
 
   ctx.save();
-  const bw = Math.min(W - 40, 560);
+  const isNarrow = W <= 540;
+  const bw = Math.min(W - (isNarrow ? 24 : 40), 560);
   const bx = (W - bw) / 2;
+  const by = isNarrow ? 52 : 22;
+  const bh = isNarrow ? 38 : 42;
   ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
   ctx.strokeStyle = "#eab308";
   ctx.lineWidth = 3;
-  ctx.fillRect(bx, 22, bw, 42);
-  ctx.strokeRect(bx, 22, bw, 42);
+  ctx.fillRect(bx, by, bw, bh);
+  ctx.strokeRect(bx, by, bw, bh);
   ctx.fillStyle = "#fef08a";
-  ctx.font = '900 18px "Courier New", monospace';
+  ctx.font = isNarrow ? '900 14px "Courier New", monospace' : '900 18px "Courier New", monospace';
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(beat.title, W / 2, 44);
+  ctx.fillText(beat.title, W / 2, by + bh / 2 + 1, bw - 16);
   ctx.restore();
 
   const ids = beat.showcase || ["crosser", "zeta", "grave"];
@@ -822,7 +883,7 @@ function bindEvents() {
     unlockAudioNow();
     const saved = loadSavedState();
     if (saved) state = saved;
-    enterOverworld(state.scene || "town");
+    enterOverworld(state.scene || "bedroom", state.playerPos || null);
   });
 
   ui.btnCloseStarter.addEventListener("click", () => {
@@ -927,7 +988,7 @@ async function init() {
 
   ui.loading.classList.remove("visible");
   const saved = loadSavedState();
-  if (saved && saved.starterId) {
+  if (saved && typeof saved.scene === "string") {
     ui.btnCont.classList.remove("hidden");
   }
   mode = "title";

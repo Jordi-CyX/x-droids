@@ -194,9 +194,46 @@ export class OverworldEngine {
       this.player.y = sp.y;
       this.player.dir = normalizeDir(sp.dir);
     }
+    const behindVec = {
+      s: [0, -1], n: [0, 1], e: [-1, 0], w: [1, 0],
+      se: [-0.7, -0.7], sw: [0.7, -0.7], ne: [-0.7, 0.7], nw: [0.7, 0.7],
+    };
+    const dist = sceneId === "town" ? TILE_SIZE : 20;
+    const primary = behindVec[this.player.dir] || [0, -1];
+    const candidates = [primary, [0, -1], [0, 1], [-1, 0], [1, 0]];
+    let fx = this.player.x + primary[0] * dist;
+    let fy = this.player.y + primary[1] * dist;
+    for (const [vx, vy] of candidates) {
+      const tx = this.player.x + vx * dist;
+      const ty = this.player.y + vy * dist;
+      if (sceneId === "town") {
+        const gx = Math.floor(tx / TILE_SIZE);
+        const gy = Math.floor(ty / TILE_SIZE);
+        const m = this.townMap;
+        if (gx >= 0 && gy >= 0 && gx < m.width && gy < m.height && !m.collision[gy][gx]) {
+          fx = tx;
+          fy = ty;
+          break;
+        }
+      } else {
+        const im = INDOOR_MAPS[sceneId];
+        const b = im.walkBounds;
+        if (b && tx >= b.minX && tx <= b.maxX && ty >= b.minY && ty <= b.maxY) {
+          fx = tx;
+          fy = ty;
+          break;
+        }
+      }
+    }
     this.trail = [];
     for (let i = 0; i < 16; i++) {
-      this.trail.push({ x: this.player.x, y: this.player.y + 2, dir: this.player.dir });
+      const frac = i / 11;
+      const clamped = Math.min(1, frac);
+      this.trail.push({
+        x: this.player.x + (fx - this.player.x) * clamped,
+        y: this.player.y + (fy - this.player.y) * clamped,
+        dir: this.player.dir,
+      });
     }
   }
 
@@ -743,7 +780,10 @@ export class OverworldEngine {
     const worldW = m.width * ts;
     const worldH = m.height * ts;
 
-    const zoom = Math.max(2.2, Math.min(3.5, Math.min(viewW / 320, viewH / 200)));
+    const isPortraitMobile = viewH > viewW * 1.15 && viewW <= 540;
+    const zoom = isPortraitMobile
+      ? Math.max(2.6, Math.min(3.5, viewW / 160))
+      : Math.max(2.2, Math.min(3.5, Math.min(viewW / 320, viewH / 200)));
     const camW = viewW / zoom;
     const camH = viewH / zoom;
 
@@ -875,12 +915,24 @@ export class OverworldEngine {
   renderIndoor(ctx, viewW, viewH, state) {
     const im = INDOOR_MAPS[this.scene];
     const bg = this.assets.backgrounds[im.bgKey];
-    const scale = Math.min(viewW / im.w, viewH / im.h);
+    const fitScale = Math.min(viewW / im.w, viewH / im.h);
+    const isPortraitMobile = viewH > viewW * 1.15 && viewW <= 540;
+    const scale = isPortraitMobile
+      ? Math.max(fitScale, Math.min(viewH / (im.h * 1.32), fitScale * 1.65))
+      : fitScale;
     const dw = Math.round(im.w * scale);
     const dh = Math.round(im.h * scale);
-    const ox = Math.floor((viewW - dw) / 2);
-    const oy = Math.floor((viewH - dh) / 2);
-    this.lastView = { scene: this.scene, scale, ox, oy, zoom: scale, camX: 0, camY: 0 };
+    let ox = Math.floor((viewW - dw) / 2);
+    let oy = Math.floor((viewH - dh) / 2);
+    if (dw > viewW) {
+      const targetOx = Math.round(viewW / 2 - this.player.x * scale);
+      ox = Math.max(viewW - dw, Math.min(0, targetOx));
+    }
+    if (dh > viewH) {
+      const targetOy = Math.round(viewH / 2 - this.player.y * scale);
+      oy = Math.max(viewH - dh, Math.min(0, targetOy));
+    }
+    this.lastView = { scene: this.scene, scale, ox, oy, zoom: scale, camX: -ox / scale, camY: -oy / scale };
 
     ctx.save();
     ctx.translate(ox, oy);
