@@ -925,8 +925,17 @@ export class BattleEngine {
     }
   }
 
+  getSafeAreaInset(varName) {
+    if (typeof window === "undefined" || !window.getComputedStyle) return 0;
+    const raw = getComputedStyle(document.documentElement).getPropertyValue(varName);
+    const val = parseFloat(raw);
+    return Number.isFinite(val) && val > 0 ? Math.min(80, Math.round(val)) : 0;
+  }
+
   renderRunningField(ctx, W, H) {
-    const hudH = W <= 540 ? 54 : 60;
+    const safeTop = this.getSafeAreaInset("--sat");
+    const safeBot = this.getSafeAreaInset("--sab");
+    const hudH = (W <= 540 ? 54 : 60) + safeTop;
     const trackH = H - hudH;
     const isNarrow = W <= 600 || H > W * 1.1;
 
@@ -951,8 +960,8 @@ export class BattleEngine {
     }
     ctx.restore();
     const turfBot = this.phase === "choose"
-      ? Math.round(H - (isNarrow ? 176 : 154))
-      : Math.round(H - 12);
+      ? Math.round(H - (isNarrow ? 176 : 154) - safeBot)
+      : Math.round(H - 12 - safeBot);
     const usableTurfH = Math.max(120, turfBot - turfTop);
 
     // 3 evenly spaced horizontal lanes on the calm green track
@@ -1176,7 +1185,7 @@ export class BattleEngine {
     }
 
     // Dark-navy retro GBA Top HUD (ZERO health bars!)
-    this.drawFieldTopHud(ctx, W, H, hudH);
+    this.drawFieldTopHud(ctx, W, H, hudH, safeTop);
 
     // CROSSBATTLE START! banner
     if (this.startBannerTime > 0) {
@@ -1462,7 +1471,7 @@ export class BattleEngine {
     this.drawSevenSegmentDigit(ctx, ss[1], x, y, digitW, digitH, segT, litColor, ghostColor);
   }
 
-  drawFieldTopHud(ctx, W, H, hudH = 60) {
+  drawFieldTopHud(ctx, W, H, hudH = 60, safeTop = 0) {
     const secs = Math.ceil(this.timeLeft);
     const mm = String(Math.floor(secs / 60)).padStart(2, "0");
     const ss = String(secs % 60).padStart(2, "0");
@@ -1481,7 +1490,7 @@ export class BattleEngine {
     // Center TIME Trapezoid dimensions (wider at top, angling symmetrically inward)
     const trapTopW = compact ? 122 : 196;
     const slant = compact ? 11 : 18;
-    const trapY0 = 2;
+    const trapY0 = safeTop + 2;
     const trapY1 = hudH + (compact ? 4 : 6);
     const trapTopL = Math.round((W - trapTopW) / 2);
     const trapTopR = trapTopL + trapTopW;
@@ -1491,7 +1500,7 @@ export class BattleEngine {
     // Left (YOU) & Right (OPPONENT) metallic-blue parallelograms angling inward toward trapezoid
     const margin = compact ? 3 : 10;
     const gap = compact ? 5 : 12;
-    const py0 = 4;
+    const py0 = safeTop + 4;
     const py1 = hudH - 5;
     const pSlant = Math.round(slant * ((py1 - py0) / (trapY1 - trapY0)));
 

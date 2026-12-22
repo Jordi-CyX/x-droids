@@ -1,0 +1,25 @@
+{
+  "name": "X Droids",
+  "short_name": "X Droids",
+  "description": "32-Bit GBA Modular Battle Droids & Tactical CrossBattles",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#06101d",
+  "theme_color": "#0b1a2e",
+  "icons": [
+    {
+      "src": "assets/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "assets/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -943,7 +943,43 @@ function renderCutscene(ctx, W, H) {
 // INPUT & EVENT BINDING
 // ============================================================
 function bindEvents() {
-  window.addEventListener("resize", resizeCanvas);
+  const lockViewport = () => {
+    if (window.scrollX !== 0 || window.scrollY !== 0) {
+      window.scrollTo(0, 0);
+    }
+    resizeCanvas();
+  };
+  window.addEventListener("resize", lockViewport);
+  window.addEventListener("orientationchange", () => {
+    lockViewport();
+    setTimeout(lockViewport, 120);
+  });
+  window.addEventListener("scroll", () => {
+    if (window.scrollX !== 0 || window.scrollY !== 0) window.scrollTo(0, 0);
+  }, { passive: true });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", lockViewport);
+    window.visualViewport.addEventListener("scroll", () => {
+      if (window.scrollX !== 0 || window.scrollY !== 0) window.scrollTo(0, 0);
+    });
+  }
+
+  // iOS anti-shift / scroll-lock: prevent page drag & rubber-banding outside scrollable modals
+  document.addEventListener("touchmove", (e) => {
+    const target = e.target;
+    const allowScroll = target && target.closest && target.closest(
+      ".scrollable, .modal-wide, .modal-body, #bay-modal .modal-wide, #colosseum-modal .modal-wide, #starter-modal .modal-wide"
+    );
+    if (!allowScroll) {
+      e.preventDefault();
+    }
+  }, { passive: false });
+
+  // Prevent iOS Safari pinch / gesture zoom
+  const preventGesture = (e) => e.preventDefault();
+  document.addEventListener("gesturestart", preventGesture, { passive: false });
+  document.addEventListener("gesturechange", preventGesture, { passive: false });
+  document.addEventListener("gestureend", preventGesture, { passive: false });
 
   // iPhone Safari & desktop first-interaction audio unlock
   const firstUnlock = () => {
