@@ -188,6 +188,7 @@ export async function loadAllAssets() {
 
   // Backgrounds (Battle meadow + 3 Indoor GBA maps)
   add("bg:battle_meadow", `${GM}/battle_meadow_bg.png`);
+  add("bg:field_2d_track", `${GM}/field_2d_track.png`);
   add("bg:bedroom", `${GM}/bedroom_bg.png`);
   add("bg:lab", `${GM}/lab_bg.png`);
   add("bg:colosseum", `${GM}/colosseum_bg.png`);
@@ -202,6 +203,11 @@ export async function loadAllAssets() {
   // Bare inner exoskeleton PNGs for broken limbs
   for (const slot of ["full", "core", "hd", "la", "ra", "lg"]) {
     add(`d:exo:${slot}`, `${MB}/droids/exo/${slot}.png`);
+  }
+
+  // True 2D Side-View Profile 4-Frame Run Spritesheets (ALL 8 Droids)
+  for (const id of DROID_ARCHETYPE_IDS) {
+    add(`run2d:${id}`, `${GM}/run_2d/${id}_run.png`);
   }
 
   // 32-Bit GBA Pixel-Art Battle FX Spritesheets
@@ -282,6 +288,7 @@ export async function loadAllAssets() {
 
   const backgrounds = {
     battle_meadow: raw["bg:battle_meadow"],
+      field_2d_track: raw["bg:field_2d_track"],
     bedroom: raw["bg:bedroom"],
     lab: raw["bg:lab"],
     colosseum: raw["bg:colosseum"],
@@ -299,8 +306,13 @@ export async function loadAllAssets() {
     repairPulse: sliceIdleSheet(raw["fx:repair_pulse"], 3, 64, 64),
   };
 
+  const run2d = {};
+  for (const id of DROID_ARCHETYPE_IDS) {
+    run2d[id] = sliceIdleSheet(raw[`run2d:${id}`], 4, 64, 64);
+  }
+
   const emblems = { aiCore: raw["emblem:ai_core"] };
-  return { ground, edges, objects, portraits, sprites, droids, backgrounds, emblems, fx };
+  return { ground, edges, objects, portraits, sprites, droids, backgrounds, emblems, fx, run2d };
 }
 
 // Cache composited 128x128 modular droid PNGs for crisp 60fps battle & deck rendering

@@ -1,17 +1,18 @@
-// X Droids Alpha 1.2 — Authentic 32-Bit GBA Articulated CrossBattle Engine
-// Real modular 32-bit GBA PNG part articulation + pixel-art FX spritesheets:
-// 1. 3-lane sunlit meadow running field with 4-frame articulated GBA run cycle for ALL 8 droids + dust puffs
-// 2. Midbar freeze + blue 4-corner target reticle + compact part picker + single warm-yellow callout bar
-// 3. Fast black horizontal letterbox slit wipe -> 100% UI-free meadow cutover stage
-// 4. Articulated attacker wind-up -> fire/slash -> recoil -> pan -> hit-stop + impact boom + flying broken PNG parts!
-// 5. Fast slit wipe back to running field cooldown retreat!
+// X Droids Alpha 1.3 — Tactical 2D Side-View CrossBattle Engine
+// 1. Clean, calm, low-detail 2D side-view running track with true 4-frame 2D side-profile sprites
+// 2. Choose part at START line -> part speed (FAST/MED/SLOW) + Legs determine run & cooldown time
+// 3. 05:00 countdown timer ticks ONLY while droids are running; ZERO health bars outside attack cutover
+// 4. AIM parts pick enemy bot + target part (with ARMOR GUARD Head-snipe nerf while arms are intact)
+// 5. Cooldown vulnerability (0% evade +25% dmg), limited Head ammo, real Repair & Shield roles!
 
 import { ARCHETYPES, getPartStats } from "./data.js";
 
-// Archetypes whose raw 128x128 modular PNG art naturally faces LEFT
+const PIXEL_FONT = '"Silkscreen", "Pixelify Sans", "Courier New", monospace';
+
+// Archetypes whose raw 128x128 modular cutover PNG art naturally faces LEFT
 const COMPOSITE_FACES_LEFT = new Set(["grave", "aries", "valkyr", "pincer", "zeta"]);
 
-// Canonical 128x128 joint pivot coordinates shared by all 8 droid archetypes & exo
+// Canonical 128x128 joint pivot coordinates shared by all 8 droid archetypes & exo (for cutover)
 const PART_PIVOTS = {
   lg: { x: 64, y: 84 },
   core: { x: 64, y: 72 },
@@ -48,6 +49,7 @@ function makeCombatant(def, side, lane, idx) {
   const la = getPartStats(parts.la, "la");
   const ra = getPartStats(parts.ra, "ra");
   const lg = getPartStats(parts.lg, "lg");
+  const maxHeadAmmo = hd.maxAmmo || 3;
 
   return {
     id: `${side}-${idx}`,
@@ -69,12 +71,19 @@ function makeCombatant(def, side, lane, idx) {
     },
     broken: { hd: false, ra: false, la: false, lg: false },
     ko: false,
-    progress: 0.08 + idx * 0.08,
-    state: "advance", // "advance" | "cooldown"
-    speed: lg.speed * (side === "player" ? 0.24 : 0.22),
-    stepPhase: idx * 1.4,
+    progress: 0.0, // 0.0 = START line, 1.0 = CENTER ACTION LINE
+    state: "ready", // "ready" | "advance" | "cooldown"
+    baseSpeed: lg.speed * (side === "player" ? 0.27 : 0.25),
+    coolMult: 1.0,
+    queuedAction: null, // { slot, targetId, aimSlot, partStats }
+    headAmmo: maxHeadAmmo,
+    maxHeadAmmo,
+    guardActive: false,
+    shieldBannerTime: 0,
+    startDelay: side === "enemy" ? idx * 0.22 : 0,
+    stepPhase: idx * 1.3,
     dustTimer: idx * 0.09,
-    isPlayerControlled: side === "player" && idx === 0,
+    isPlayerControlled: side === "player",
   };
 }
 
@@ -97,19 +106,20 @@ export class BattleEngine {
       ...config.enemyTeam.map((d, i) => makeCombatant(d, "enemy", eLanes[i], i)),
     ];
 
-    this.elapsed = 0;
-    this.phase = "field"; // "field" | "choose" | "callout" | "wipe_in" | "attack_anim" | "pan" | "impact" | "wipe_out" | "ended"
+    this.timeLeft = 300.0; // 05:00 countdown (ticks ONLY during "running"!)
+    this.phase = "running"; // "running" | "choose" | "callout" | "wipe_in" | "attack_anim" | "pan" | "impact" | "wipe_out" | "time_up" | "ended"
     this.phaseTime = 0;
+    this.activeChooser = null;
     this.activeAttacker = null;
     this.selectedTargetId = null;
     this.pendingAction = null;
     this.impactResult = null;
     this.partBreakTriggered = false;
-    this.startBannerTime = 0.85;
+    this.startBannerTime = 0.72;
     this.fieldDust = []; // { lane, side, progress, age, life, dir, scale }
     const totalDroids = this.droids.length;
-    this.paceScale = totalDroids >= 5 ? 0.65 : totalDroids > 2 ? 0.80 : 1.0;
-    this.fieldSpeedMult = totalDroids >= 5 ? 1.45 : totalDroids > 2 ? 1.22 : 1.0;
+    this.paceScale = totalDroids >= 5 ? 0.68 : totalDroids > 2 ? 0.82 : 1.0;
+    this.fieldSpeedMult = totalDroids >= 5 ? 1.32 : totalDroids > 2 ? 1.16 : 1.0;
     this.isRivalTutorial = Boolean(config.isRivalTutorial);
   }
 
@@ -121,12 +131,64 @@ export class BattleEngine {
     return this.droids.find((d) => d.id === id);
   }
 
+  getUsableSlots(droid) {
+    return ["hd", "la", "ra"].filter((s) => {
+      if (droid.broken[s]) return false;
+      if (s === "hd" && droid.headAmmo <= 0) return false;
+      return true;
+    });
+  }
+
+  isHeadGuarded(target) {
+    if (!target) return false;
+    return !target.broken.la || !target.broken.ra;
+  }
+
   update(dt) {
     this.phaseTime += dt;
 
-    if (this.phase === "field") {
-      this.elapsed += dt;
-      if (this.startBannerTime > 0) this.startBannerTime = Math.max(0, this.startBannerTime - dt);
+    if (this.phase === "time_up") {
+      if (this.phaseTime >= 1.35) {
+        this.resolveTimeUp();
+      }
+      return;
+    }
+
+    if (this.phase === "ended") return;
+
+    if (this.phase === "running") {
+      if (this.startBannerTime > 0) {
+        this.startBannerTime = Math.max(0, this.startBannerTime - dt);
+        return;
+      }
+
+      // Check if any player droid is waiting at START line to pick an action
+      const readyPlayer = this.droids.find((d) => !d.ko && d.isPlayerControlled && d.state === "ready");
+      if (readyPlayer) {
+        this.openCommandFor(readyPlayer);
+        return;
+      }
+
+      // Assign AI actions immediately for any ready enemy/AI droid
+      for (const d of this.droids) {
+        if (d.ko || d.isPlayerControlled || d.state !== "ready") continue;
+        if (d.startDelay > 0) {
+          d.startDelay = Math.max(0, d.startDelay - dt);
+          continue;
+        }
+        this.pickAiAction(d);
+      }
+
+      // Countdown timer ticks ONLY while droids are actively running!
+      this.timeLeft = Math.max(0, this.timeLeft - dt);
+      if (this.timeLeft <= 0) {
+        this.timeLeft = 0;
+        this.phase = "time_up";
+        this.phaseTime = 0;
+        this.cb.onHideCommand?.();
+        this.cb.onSfx?.("reticle");
+        return;
+      }
 
       // Update running-field dust puffs
       for (let i = this.fieldDust.length - 1; i >= 0; i--) {
@@ -137,46 +199,63 @@ export class BattleEngine {
 
       for (const d of this.droids) {
         if (d.ko) continue;
-        const legMult = d.broken.lg ? 0.58 : 1.0;
-        const stepSpeed = d.state === "advance" ? 11.5 : 7.5;
-        d.stepPhase += dt * stepSpeed * legMult;
+        if (d.shieldBannerTime > 0) d.shieldBannerTime = Math.max(0, d.shieldBannerTime - dt);
+        if (d.state === "ready") continue;
+
+        const legMult = d.broken.lg ? 0.55 : 1.0;
 
         if (d.state === "advance") {
-          d.progress += d.speed * this.fieldSpeedMult * legMult * dt;
+          const chargeMult = d.queuedAction?.partStats?.chargeMult || 1.0;
+          const runRate = d.baseSpeed * chargeMult * this.fieldSpeedMult * legMult;
+          d.stepPhase += dt * (8.5 + chargeMult * 3.2) * legMult;
+          d.progress += runRate * dt;
+
           d.dustTimer -= dt;
           if (d.dustTimer <= 0) {
-            d.dustTimer = 0.16 + Math.random() * 0.08;
+            d.dustTimer = 0.17 + Math.random() * 0.08;
             this.fieldDust.push({
               lane: d.lane,
               side: d.side,
-              progress: Math.max(0, d.progress - 0.045),
+              progress: Math.max(0, d.progress - 0.035),
               age: 0,
-              life: 0.40,
+              life: 0.36,
               dir: d.side === "player" ? -1 : 1,
-              scale: 0.85 + Math.random() * 0.35,
+              scale: 0.78 + Math.random() * 0.30,
             });
           }
+
           if (d.progress >= 1.0) {
             d.progress = 1.0;
-            this.onReachBarrier(d);
+            this.executeQueuedAtCenter(d);
             return;
           }
-        } else {
-          d.progress -= d.speed * 1.18 * this.fieldSpeedMult * legMult * dt;
-          if (d.progress <= 0.04) {
-            d.progress = 0.04;
-            d.state = "advance";
+        } else if (d.state === "cooldown") {
+          const coolMult = d.coolMult || 1.0;
+          const backRate = d.baseSpeed * coolMult * 1.12 * this.fieldSpeedMult * legMult;
+          d.stepPhase += dt * (7.2 + coolMult * 2.4) * legMult;
+          d.progress -= backRate * dt;
+
+          if (d.progress <= 0.0) {
+            d.progress = 0.0;
+            d.state = "ready";
+            if (d.isPlayerControlled) {
+              this.openCommandFor(d);
+              return;
+            } else {
+              this.pickAiAction(d);
+            }
           }
         }
       }
       return;
     }
 
+    // Timer stays completely PAUSED during choose & all cutover phases!
     if (this.phase === "choose") return;
 
     const p = this.paceScale;
     if (this.phase === "callout") {
-      if (this.phaseTime >= 0.36 * p) {
+      if (this.phaseTime >= 0.38 * p) {
         this.phase = "wipe_in";
         this.phaseTime = 0;
       }
@@ -194,7 +273,7 @@ export class BattleEngine {
     }
 
     if (this.phase === "attack_anim") {
-      if (this.phaseTime >= 0.62 * p) {
+      if (this.phaseTime >= 0.60 * p) {
         this.phase = "pan";
         this.phaseTime = 0;
       }
@@ -202,7 +281,7 @@ export class BattleEngine {
     }
 
     if (this.phase === "pan") {
-      if (this.phaseTime >= 0.28 * p) {
+      if (this.phaseTime >= 0.26 * p) {
         this.applyImpact();
         this.phase = "impact";
         this.phaseTime = 0;
@@ -211,7 +290,7 @@ export class BattleEngine {
     }
 
     if (this.phase === "impact") {
-      const dur = (this.impactResult?.coreOverload ? 1.72 : 1.18) * p;
+      const dur = (this.impactResult?.coreOverload ? 1.65 : 1.15) * p;
       if (this.phaseTime >= dur) {
         this.phase = "wipe_out";
         this.phaseTime = 0;
@@ -227,44 +306,114 @@ export class BattleEngine {
     }
   }
 
-  onReachBarrier(droid) {
-    this.activeAttacker = droid;
-    const foes = this.getLiving(droid.side === "player" ? "enemy" : "player");
+  openCommandFor(droid) {
+    const foes = this.getLiving("enemy");
+    const allies = this.getLiving("player");
     if (foes.length === 0) return;
 
-    if (droid.isPlayerControlled) {
-      this.selectedTargetId = foes[0].id;
-      this.phase = "choose";
-      this.phaseTime = 0;
-      this.cb.onSfx?.("reticle");
-      this.cb.onShowCommand?.(droid, foes, this.selectedTargetId);
-    } else {
-      const usable = ["la", "ra", "hd"].filter((s) => !droid.broken[s]);
-      const slot = usable.length ? usable[Math.floor(Math.random() * usable.length)] : "hd";
-      const stats = getPartStats(droid.parts[slot], slot);
-      let target = foes[Math.floor(Math.random() * foes.length)];
-      if (stats.type === "Repair") {
-        const allies = this.getLiving(droid.side);
-        target = allies.sort((a, b) => (a.hp.hd / a.maxHp.hd) - (b.hp.hd / b.maxHp.hd))[0] || droid;
-      }
-      this.commitAction(droid, slot, target);
+    // If all 3 attack/support slots are broken or out of ammo, auto-struggle with Head or Arm
+    const usable = this.getUsableSlots(droid);
+    if (usable.length === 0) {
+      const fallback = ["la", "ra", "hd"].find((s) => !droid.broken[s]) || "hd";
+      const stats = getPartStats(droid.parts[fallback], fallback);
+      droid.queuedAction = { slot: fallback, targetId: foes[0].id, aimSlot: null, partStats: stats };
+      droid.state = "advance";
+      return;
     }
+
+    this.activeChooser = droid;
+    if (!this.selectedTargetId || !foes.some((f) => f.id === this.selectedTargetId)) {
+      this.selectedTargetId = foes[0].id;
+    }
+    this.phase = "choose";
+    this.phaseTime = 0;
+    this.cb.onSfx?.("reticle");
+    this.cb.onShowCommand?.(droid, foes, allies, this.selectedTargetId);
   }
 
-  selectPlayerCommand(slot) {
-    if (this.phase !== "choose" || !this.activeAttacker) return;
-    if (this.activeAttacker.broken[slot]) return;
-    const stats = getPartStats(this.activeAttacker.parts[slot], slot);
-    let target = this.getDroidById(this.selectedTargetId);
-    if (stats.type === "Repair") {
-      target = this.activeAttacker;
-    } else if (!target || target.ko) {
-      target = this.getLiving("enemy")[0];
+  pickAiAction(droid) {
+    const foes = this.getLiving(droid.side === "player" ? "enemy" : "player");
+    const allies = this.getLiving(droid.side);
+    if (foes.length === 0) return;
+
+    const usable = this.getUsableSlots(droid);
+    const pool = usable.length ? usable : ["la", "ra", "hd"].filter((s) => !droid.broken[s]);
+    const slot = pool.length ? pool[Math.floor(Math.random() * pool.length)] : "hd";
+    const partStats = getPartStats(droid.parts[slot], slot);
+
+    let target = foes[Math.floor(Math.random() * foes.length)];
+    let aimSlot = null;
+
+    if (partStats.type === "Repair") {
+      // Heal the ally with lowest intact HP ratio
+      const injured = [...allies].sort((a, b) => {
+        const ra = (a.hp.hd + a.hp.la + a.hp.ra + a.hp.lg) / (a.maxHp.hd + a.maxHp.la + a.maxHp.ra + a.maxHp.lg);
+        const rb = (b.hp.hd + b.hp.la + b.hp.ra + b.hp.lg) / (b.maxHp.hd + b.maxHp.la + b.maxHp.ra + b.maxHp.lg);
+        return ra - rb;
+      });
+      target = injured[0] || droid;
+    } else if (partStats.type === "Shield") {
+      target = droid;
+    } else if (partStats.aim) {
+      // Smart AI: if enemy still has arms intact, prefer aiming at LA/RA/LG rather than guarded HD
+      const intactArms = ["la", "ra", "lg"].filter((s) => !target.broken[s]);
+      if (intactArms.length > 0 && Math.random() < 0.85) {
+        aimSlot = intactArms[Math.floor(Math.random() * intactArms.length)];
+      } else {
+        aimSlot = "hd";
+      }
     }
-    if (!target) return;
+
+    droid.queuedAction = { slot, targetId: target.id, aimSlot, partStats };
+    droid.state = "advance";
+  }
+
+  setSelectedTarget(targetId) {
+    if (this.phase !== "choose") return;
+    this.selectedTargetId = targetId;
     this.cb.onSfx?.("reticle");
+    this.cb.onTargetChanged?.(this.selectedTargetId);
+  }
+
+  selectPlayerCommand(slot, targetId = null, aimSlot = null) {
+    if (this.phase !== "choose" || !this.activeChooser) return;
+    const droid = this.activeChooser;
+    if (droid.broken[slot]) return;
+    if (slot === "hd" && droid.headAmmo <= 0) return;
+
+    const partStats = getPartStats(droid.parts[slot], slot);
+    let resolvedTargetId = targetId || this.selectedTargetId;
+
+    if (partStats.type === "Shield") {
+      resolvedTargetId = droid.id;
+    } else if (partStats.type === "Repair") {
+      const ally = this.getDroidById(resolvedTargetId);
+      if (!ally || ally.ko || ally.side !== "player") {
+        const allies = this.getLiving("player");
+        resolvedTargetId = (allies[0] || droid).id;
+      }
+    } else {
+      const foe = this.getDroidById(resolvedTargetId);
+      if (!foe || foe.ko || foe.side !== "enemy") {
+        const foes = this.getLiving("enemy");
+        if (!foes.length) return;
+        resolvedTargetId = foes[0].id;
+      }
+    }
+
+    const resolvedAim = partStats.aim && partStats.type !== "Repair" && partStats.type !== "Shield" ? aimSlot : null;
+    droid.queuedAction = {
+      slot,
+      targetId: resolvedTargetId,
+      aimSlot: resolvedAim,
+      partStats,
+    };
+    droid.state = "advance";
+    this.activeChooser = null;
+    this.cb.onSfx?.("snap");
     this.cb.onHideCommand?.();
-    this.commitAction(this.activeAttacker, slot, target);
+    this.phase = "running";
+    this.phaseTime = 0;
   }
 
   cycleTarget(dir = 1) {
@@ -277,57 +426,145 @@ export class BattleEngine {
     this.cb.onTargetChanged?.(this.selectedTargetId);
   }
 
-  commitAction(attacker, slot, target) {
+  executeQueuedAtCenter(droid) {
+    const q = droid.queuedAction;
+    if (!q) {
+      droid.state = "cooldown";
+      return;
+    }
+    const { slot, partStats } = q;
+    this.activeAttacker = droid;
+
+    // SHIELD: Instant tactical Guard Stance on the field, then fast cooldown back!
+    if (partStats.type === "Shield") {
+      droid.guardActive = true;
+      droid.shieldBannerTime = 0.95;
+      droid.coolMult = partStats.coolMult || 1.3;
+      droid.queuedAction = null;
+      droid.state = "cooldown";
+      this.activeAttacker = null;
+      this.cb.onSfx?.("snap");
+      return;
+    }
+
+    // Consume Head ammo charge when executing Head move
+    if (slot === "hd" && droid.headAmmo > 0) {
+      droid.headAmmo = Math.max(0, droid.headAmmo - 1);
+    }
+
+    // Resolve target (in case original target was KO'd while running)
+    let target = this.getDroidById(q.targetId);
+    if (partStats.type === "Repair") {
+      if (!target || target.ko || target.side !== droid.side) {
+        const allies = this.getLiving(droid.side);
+        target = allies[0] || droid;
+      }
+    } else {
+      const oppSide = droid.side === "player" ? "enemy" : "player";
+      if (!target || target.ko || target.side !== oppSide) {
+        const foes = this.getLiving(oppSide);
+        if (!foes.length) {
+          this.finishTurn();
+          return;
+        }
+        target = foes[0];
+      }
+    }
+
+    let aimSlot = q.aimSlot;
+    if (aimSlot && target.broken[aimSlot]) {
+      const intact = ["la", "ra", "lg", "hd"].filter((s) => !target.broken[s]);
+      aimSlot = intact[0] || "hd";
+    }
+
+    this.commitAction(droid, slot, target, aimSlot);
+  }
+
+  commitAction(attacker, slot, target, aimSlot = null) {
     const partStats = getPartStats(attacker.parts[slot], slot);
-    this.pendingAction = { attacker, slot, target, partStats };
+    this.pendingAction = { attacker, slot, target, aimSlot, partStats };
     this.phase = "callout";
     this.phaseTime = 0;
   }
 
   applyImpact() {
-    const { attacker, target, partStats } = this.pendingAction;
+    const { attacker, target, aimSlot, partStats } = this.pendingAction;
     this.partBreakTriggered = false;
     const preBroken = { ...target.broken };
+    const prevHpMap = { ...target.hp };
 
+    // 1. REAL REPAIR ROLE (Pulse Aid) — heals most damaged intact limb(s) & fills green tube HP bars!
     if (partStats.type === "Repair") {
-      const heal = Math.round(partStats.power * 0.9);
-      const slots = ["hd", "la", "ra", "lg"].filter((s) => !target.broken[s]);
-      const chosen = slots[0] || "hd";
-      target.hp[chosen] = Math.min(target.maxHp[chosen], target.hp[chosen] + heal);
+      const healAmount = Math.round(partStats.power * 1.15);
+      const intactSlots = ["hd", "la", "ra", "lg"].filter((s) => !target.broken[s]);
+      // Sort by most missing HP first
+      intactSlots.sort((a, b) => (target.maxHp[b] - target.hp[b]) - (target.maxHp[a] - target.hp[a]));
+      const chosen = intactSlots[0] || "hd";
+      let remaining = healAmount;
+      let totalHealed = 0;
+      for (const s of intactSlots) {
+        if (remaining <= 0) break;
+        const missing = target.maxHp[s] - target.hp[s];
+        if (missing <= 0) continue;
+        const add = Math.min(missing, remaining);
+        target.hp[s] += add;
+        remaining -= add;
+        totalHealed += add;
+      }
+      if (totalHealed === 0) {
+        // Already at full HP — still show crisp pulse
+        totalHealed = 0;
+      }
       this.impactResult = {
-        callout: "NANO REPAIR!",
+        callout: totalHealed > 0 ? "NANO REPAIR!" : "ARMOR FULL!",
         calloutColor: "#34d399",
-        damage: `+${heal}`,
+        damage: totalHealed > 0 ? `+${totalHealed}` : "MAX",
         dmgColor: "#4ade80",
         hitSlot: chosen,
         brokeLimb: false,
         coreOverload: false,
         preBroken,
+        prevHpMap,
         flyingParts: [],
         evaded: false,
         isRepair: true,
       };
       this.cb.onSfx?.("heal");
+      if (totalHealed > 0) this.cb.onHpDrain?.(420);
       return;
     }
 
+    // 2. DETERMINE TARGET PART (AIM vs RANDOM HIT)
     const intactLimbs = ["la", "ra", "lg"].filter((s) => !target.broken[s]);
     let hitSlot = "hd";
-    const limbChance =
-      target.side === "player"
-        ? (this.isRivalTutorial && intactLimbs.length >= 2 ? 0.86 : 0.78)
-        : 0.72;
-    if (intactLimbs.length > 0 && Math.random() < limbChance) {
-      hitSlot = intactLimbs[Math.floor(Math.random() * intactLimbs.length)];
+    const isAimed = Boolean(aimSlot && !target.broken[aimSlot]);
+    if (isAimed) {
+      hitSlot = aimSlot;
+    } else {
+      const limbChance =
+        target.side === "player"
+          ? (this.isRivalTutorial && intactLimbs.length >= 2 ? 0.85 : 0.76)
+          : 0.74;
+      if (intactLimbs.length > 0 && Math.random() < limbChance) {
+        hitSlot = intactLimbs[Math.floor(Math.random() * intactLimbs.length)];
+      }
     }
 
-    const legStats = getPartStats(target.parts.lg, "lg");
-    const evadeChance = target.broken.lg ? 0.04 : (legStats.evade || 14) / 140;
-    const evaded = Math.random() < evadeChance * 0.65;
+    // 3. COOLDOWN VULNERABILITY + HEAD-SNIPE NERF (ARMOR GUARD)
+    const targetInCooldown = target.state === "cooldown";
+    const isAimedHead = isAimed && hitSlot === "hd";
+    const headGuarded = isAimedHead && this.isHeadGuarded(target);
 
+    const legStats = getPartStats(target.parts.lg, "lg");
+    let evadeChance = target.broken.lg ? 0.04 : (legStats.evade || 14) / 150;
+    evadeChance *= 0.65;
+    if (headGuarded) evadeChance += 0.20; // +20% bonus evade when trying to snipe a guarded Head!
+    if (targetInCooldown) evadeChance = 0; // Vulnerable during cooldown: CANNOT dodge!
+
+    const evaded = Math.random() < evadeChance;
     if (evaded) {
       this.impactResult = {
-        callout: "DODGE!",
+        callout: headGuarded ? "HEAD GUARDED!" : "DODGE!",
         calloutColor: "#38bdf8",
         damage: "MISS",
         dmgColor: "#93c5fd",
@@ -335,6 +572,7 @@ export class BattleEngine {
         brokeLimb: false,
         coreOverload: false,
         preBroken,
+        prevHpMap,
         flyingParts: [],
         evaded: true,
         isRepair: false,
@@ -345,16 +583,39 @@ export class BattleEngine {
 
     const critChance =
       attacker.side === "enemy"
-        ? (this.isRivalTutorial ? 0.14 : 0.22)
-        : 0.34;
+        ? (this.isRivalTutorial ? 0.12 : 0.20)
+        : (headGuarded ? 0.05 : 0.28);
     const isCrit = Math.random() < critChance;
-    const isDefend = !isCrit && Math.random() < 0.20;
-    let dmg = Math.round(partStats.power * (isCrit ? 1.55 : isDefend ? 0.68 : 1.08) + (Math.random() * 5 - 2));
-    dmg = Math.max(10, dmg);
+    let dmg = partStats.power * (isCrit ? 1.48 : 1.04) + (Math.random() * 4 - 2);
 
-    const prevHpMap = { ...target.hp };
+    // Cooldown vulnerability: +25% bonus damage!
+    if (targetInCooldown) {
+      dmg *= 1.25;
+    }
+
+    // HEAD-SNIPE NERF (ARMOR GUARD): 50% reduced damage while any arm is still intact!
+    if (headGuarded) {
+      dmg *= 0.50;
+    }
+
+    // ACTIVE SHIELD BLOCK: halves incoming hit & prevents part break!
+    let shieldBlocked = false;
+    if (target.guardActive) {
+      target.guardActive = false;
+      shieldBlocked = true;
+      dmg *= 0.50;
+    }
+
+    dmg = Math.max(6, Math.round(dmg));
+
     const prevHp = target.hp[hitSlot];
-    target.hp[hitSlot] = Math.max(0, prevHp - dmg);
+    let newHp = Math.max(0, prevHp - dmg);
+    if (shieldBlocked && prevHp > 0 && newHp === 0) {
+      newHp = 1; // Shield prevents part-break on the blocked hit!
+      dmg = Math.max(1, prevHp - 1);
+    }
+    target.hp[hitSlot] = newHp;
+
     const brokeLimb = prevHp > 0 && target.hp[hitSlot] === 0;
     let coreOverload = false;
     const flyingParts = [];
@@ -394,38 +655,102 @@ export class BattleEngine {
       ? "CORE OVERLOAD!"
       : brokeLimb
       ? "PART BREAK!"
+      : shieldBlocked
+      ? "SHIELD BLOCK!"
+      : headGuarded
+      ? "GUARDED -50%"
+      : targetInCooldown
+      ? "COUNTER HIT!"
       : isCrit
       ? "CRITICAL HIT!"
-      : isDefend
-      ? (hitSlot === "la" ? "LEFT DEFENSE" : "GUARDED!")
+      : isAimedHead
+      ? "EXPOSED HIT!"
       : "DIRECT HIT!";
 
     this.impactResult = {
       callout,
-      calloutColor: coreOverload ? "#facc15" : brokeLimb ? "#f97316" : isCrit ? "#facc15" : isDefend ? "#93c5fd" : "#fb923c",
+      calloutColor: coreOverload
+        ? "#facc15"
+        : brokeLimb
+        ? "#f97316"
+        : shieldBlocked || headGuarded
+        ? "#38bdf8"
+        : targetInCooldown
+        ? "#fb7185"
+        : isCrit
+        ? "#facc15"
+        : "#fb923c",
       damage: `-${dmg}`,
-      dmgColor: coreOverload ? "#fb923c" : isCrit ? "#f472b6" : "#fde047",
+      dmgColor: coreOverload ? "#fb923c" : shieldBlocked || headGuarded ? "#7dd3fc" : isCrit ? "#f472b6" : "#fde047",
       hitSlot,
       brokeLimb,
       coreOverload,
       preBroken,
-      flyingParts,
       prevHpMap,
+      flyingParts,
       evaded: false,
       isRepair: false,
+      headGuarded,
+      shieldBlocked,
+      targetInCooldown,
     };
 
     if (coreOverload) {
       this.cb.onSfx?.("coreOverload");
       this.cb.onHpDrain?.(760);
+    } else if (shieldBlocked) {
+      this.cb.onSfx?.("snap");
+      this.cb.onHpDrain?.(340);
     } else {
       this.cb.onSfx?.(brokeLimb ? "partBreak" : isCrit ? "crit" : "crunch");
       this.cb.onHpDrain?.(420);
     }
   }
 
+  resolveTimeUp() {
+    const pAlive = this.getLiving("player");
+    const eAlive = this.getLiving("enemy");
+
+    const countParts = (list) =>
+      list.reduce((sum, d) => sum + ["hd", "la", "ra", "lg"].filter((s) => !d.broken[s] && d.hp[s] > 0).length, 0);
+    const hpRatio = (list) => {
+      let cur = 0, max = 0;
+      for (const d of list) {
+        for (const s of ["hd", "la", "ra", "lg"]) {
+          cur += d.hp[s];
+          max += d.maxHp[s];
+        }
+      }
+      return max > 0 ? cur / max : 0;
+    };
+
+    let playerWon = false;
+    if (pAlive.length !== eAlive.length) {
+      playerWon = pAlive.length > eAlive.length;
+    } else {
+      const pParts = countParts(pAlive);
+      const eParts = countParts(eAlive);
+      if (pParts !== eParts) {
+        playerWon = pParts > eParts;
+      } else {
+        playerWon = hpRatio(pAlive) >= hpRatio(eAlive);
+      }
+    }
+
+    this.phase = "ended";
+    this.cb.onBattleEnd(playerWon, {
+      reason: "time_up",
+      pAlive: pAlive.length,
+      eAlive: eAlive.length,
+      pParts: countParts(pAlive),
+      eParts: countParts(eAlive),
+    });
+  }
+
   finishTurn() {
     if (this.activeAttacker && !this.activeAttacker.ko) {
+      this.activeAttacker.coolMult = this.activeAttacker.queuedAction?.partStats?.coolMult || 1.0;
+      this.activeAttacker.queuedAction = null;
       this.activeAttacker.state = "cooldown";
     }
     this.activeAttacker = null;
@@ -436,24 +761,19 @@ export class BattleEngine {
     const eAlive = this.getLiving("enemy");
     if (eAlive.length === 0) {
       this.phase = "ended";
-      this.cb.onBattleEnd(true);
+      this.cb.onBattleEnd(true, { reason: "ko" });
       return;
     }
     if (pAlive.length === 0) {
       this.phase = "ended";
-      this.cb.onBattleEnd(false);
+      this.cb.onBattleEnd(false, { reason: "ko" });
       return;
     }
 
-    this.phase = "field";
+    this.phase = "running";
     this.phaseTime = 0;
   }
 
-  // ============================================================
-  // ARTICULATED MODULAR 32-BIT GBA DROID RENDERER
-  // Draws real 128x128 PNG parts (lg, core, ra, la, hd) with independent
-  // joint pivots, forward-relative angles/offsets, and exo swaps.
-  // ============================================================
   drawArticulatedDroid(ctx, parts, broken, cx, topY, size, wantFaceRight, pose = null) {
     const scale = size / 128;
     const flipX = shouldFlipComposite(parts, wantFaceRight);
@@ -576,143 +896,335 @@ export class BattleEngine {
   // ============================================================
   // RENDERER — 100% REAL 32-BIT GBA PNGs
   // ============================================================
+
+  // ============================================================
+  // RENDERER — CLEAN 2D RUNNING FIELD + DETAILED MEADOW CUTOVER
+  // ============================================================
   render(ctx, W, H) {
     ctx.imageSmoothingEnabled = false;
 
     if (
-      this.phase === "field" ||
+      this.phase === "running" ||
       this.phase === "choose" ||
       this.phase === "callout" ||
       this.phase === "wipe_in" ||
-      this.phase === "ended" ||
-      !this.pendingAction
+      this.phase === "time_up" ||
+      this.phase === "ended"
     ) {
       this.renderRunningField(ctx, W, H);
-      if (this.phase === "wipe_in") {
-        this.renderSlitWipe(ctx, W, H, Math.min(1, this.phaseTime / (0.11 * Math.max(0.75, this.paceScale))));
-      }
-      return;
+    } else if (this.pendingAction) {
+      this.renderCutoverStage(ctx, W, H);
+    } else {
+      this.renderRunningField(ctx, W, H);
     }
 
-    // 100% UI-FREE CUTOVER STAGE (attack_anim, pan, impact, wipe_out)
-    this.renderCutoverStage(ctx, W, H);
-    if (this.phase === "wipe_out") {
+    if (this.phase === "wipe_in") {
       this.renderSlitWipe(ctx, W, H, Math.min(1, this.phaseTime / 0.11));
+    } else if (this.phase === "wipe_out") {
+      this.renderSlitWipe(ctx, W, H, 1 - Math.min(1, this.phaseTime / 0.11));
     }
   }
 
   renderRunningField(ctx, W, H) {
-    const bg = this.assets.backgrounds.battle_meadow;
-    ctx.drawImage(bg, 0, 0, W, H);
-
+    const hudH = W <= 540 ? 54 : 60;
+    const trackH = H - hudH;
     const isNarrow = W <= 600 || H > W * 1.1;
-    const laneYs = isNarrow
-      ? [H * 0.43, H * 0.55, H * 0.67]
-      : [H * 0.52, H * 0.65, H * 0.78];
 
+    // Draw clean, calm, low-detail 2D side-view track below the dark navy top HUD
+    // Preserve crisp unstretched sky/trees on both Desktop landscape & iPhone portrait!
+    const bg = this.assets.backgrounds.field_2d_track || this.assets.backgrounds.battle_meadow;
+    const bgW = bg.naturalWidth || bg.width || 640;
+    const bgH = bg.naturalHeight || bg.height || 360;
+    const srcHorizon = Math.round(bgH * 0.367); // horizon where trees meet mowed grass
+    const skyH = isNarrow ? Math.round(Math.min(trackH * 0.24, W * 0.36)) : Math.round(trackH * 0.367);
+    const turfTop = hudH + skyH;
     ctx.save();
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
-    ctx.lineWidth = Math.max(1, Math.round(H * 0.004));
-    ctx.setLineDash([8, 8]);
-    for (const ly of laneYs) {
-      ctx.beginPath();
-      ctx.moveTo(W * 0.08, ly + H * 0.025);
-      ctx.lineTo(W * 0.92, ly + H * 0.025);
-      ctx.stroke();
-    }
-    ctx.setLineDash([]);
-
-    // Metallic vertical center barrier (Midbar)
-    const midX = Math.round(W * 0.5);
-    const barTop = Math.round(isNarrow ? H * 0.34 : H * 0.42);
-    const barBot = Math.round(isNarrow ? H * 0.73 : H * 0.85);
-    ctx.fillStyle = "#1e293b";
-    ctx.fillRect(midX - 4, barTop, 8, barBot - barTop);
-    ctx.fillStyle = "#cbd5e1";
-    ctx.fillRect(midX - 2, barTop + 2, 4, barBot - barTop - 4);
-    ctx.fillStyle = "#38bdf8";
-    for (let y = barTop + 8; y < barBot - 8; y += 18) {
-      ctx.fillRect(midX - 1, y, 2, 8);
+    ctx.imageSmoothingEnabled = false;
+    if (isNarrow) {
+      // Aspect-preserving center crop for sky + trees
+      const cropW = Math.min(bgW, Math.round(srcHorizon * (W / skyH)));
+      const sx = Math.round((bgW - cropW) / 2);
+      ctx.drawImage(bg, sx, 0, cropW, srcHorizon, 0, hudH, W, skyH);
+      ctx.drawImage(bg, 0, srcHorizon, bgW, bgH - srcHorizon, 0, turfTop, W, H - turfTop);
+    } else {
+      ctx.drawImage(bg, 0, hudH, W, trackH);
     }
     ctx.restore();
+    const turfBot = this.phase === "choose"
+      ? Math.round(H - (isNarrow ? 176 : 154))
+      : Math.round(H - 12);
+    const usableTurfH = Math.max(120, turfBot - turfTop);
 
-    const sprSize = Math.round(isNarrow ? Math.min(H * 0.145, W * 0.24) : H * 0.205);
+    // 3 evenly spaced horizontal lanes on the calm green track
+    const laneYs = [
+      Math.round(turfTop + usableTurfH * 0.22),
+      Math.round(turfTop + usableTurfH * 0.52),
+      Math.round(turfTop + usableTurfH * 0.82),
+    ];
 
-    // Draw running-field pixel dust puffs behind charging feet/wheels
+    const startLeftX = Math.round(W * (isNarrow ? 0.085 : 0.065));
+    const startRightX = Math.round(W * (isNarrow ? 0.915 : 0.935));
+    const midX = Math.round(W * 0.5);
+    const lineTop = turfTop + 4;
+    const lineBot = Math.min(H - 8, laneYs[2] + Math.round(usableTurfH * 0.14));
+
+    ctx.save();
+    // Dashed crisp white horizontal lane dividers
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.72)";
+    ctx.lineWidth = isNarrow ? 2 : 3;
+    ctx.setLineDash([12, 10]);
+    const divYs = [
+      Math.round((laneYs[0] + laneYs[1]) / 2),
+      Math.round((laneYs[1] + laneYs[2]) / 2),
+      lineTop + 4,
+      lineBot - 4,
+    ];
+    for (const dy of divYs) {
+      ctx.beginPath();
+      ctx.moveTo(startLeftX + 4, dy);
+      ctx.lineTo(startRightX - 4, dy);
+      ctx.stroke();
+    }
+
+    // Crisp vertical white START lines on far left & far right
+    ctx.setLineDash([10, 6]);
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.90)";
+    ctx.lineWidth = isNarrow ? 3 : 4;
+    ctx.beginPath();
+    ctx.moveTo(startLeftX, lineTop);
+    ctx.lineTo(startLeftX, lineBot);
+    ctx.moveTo(startRightX, lineTop);
+    ctx.lineTo(startRightX, lineBot);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Vertical START labels in retro pixel font
+    const startFontSz = isNarrow ? 11 : 14;
+    ctx.font = `700 ${startFontSz}px ${PIXEL_FONT}`;
+    ctx.fillStyle = "#ffffff";
+    ctx.strokeStyle = "rgba(15, 23, 42, 0.65)";
+    ctx.lineWidth = 3;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const labelY = Math.round((lineTop + lineBot) / 2);
+
+    ctx.save();
+    ctx.translate(Math.max(12, startLeftX - (isNarrow ? 14 : 20)), labelY);
+    ctx.rotate(-Math.PI / 2);
+    ctx.strokeText("START", 0, 0);
+    ctx.fillText("START", 0, 0);
+    ctx.restore();
+
+    ctx.save();
+    ctx.translate(Math.min(W - 12, startRightX + (isNarrow ? 14 : 20)), labelY);
+    ctx.rotate(Math.PI / 2);
+    ctx.strokeText("START", 0, 0);
+    ctx.fillText("START", 0, 0);
+    ctx.restore();
+
+    // Glowing cyan-white vertical CENTER ACTION LINE + center target ring
+    const gradGlow = ctx.createLinearGradient(midX - 10, 0, midX + 10, 0);
+    gradGlow.addColorStop(0, "rgba(56, 189, 248, 0)");
+    gradGlow.addColorStop(0.5, "rgba(56, 189, 248, 0.55)");
+    gradGlow.addColorStop(1, "rgba(56, 189, 248, 0)");
+    ctx.fillStyle = gradGlow;
+    ctx.fillRect(midX - 10, hudH, 20, H - hudH);
+
+    ctx.fillStyle = "#38bdf8";
+    ctx.fillRect(midX - 3, hudH, 6, H - hudH);
+    ctx.fillStyle = "#f0f9ff";
+    ctx.fillRect(midX - 1, hudH, 2, H - hudH);
+
+    // Center glowing action ring
+    const ringY = laneYs[1];
+    const ringR = isNarrow ? 12 : 16;
+    ctx.beginPath();
+    ctx.arc(midX, ringY, ringR + 4, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(56, 189, 248, 0.35)";
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(midX, ringY, ringR, 0, Math.PI * 2);
+    ctx.fillStyle = "#0ea5e9";
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "#ffffff";
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(midX, ringY, Math.round(ringR * 0.42), 0, Math.PI * 2);
+    ctx.fillStyle = "#e0f2fe";
+    ctx.fill();
+    ctx.restore();
+
+    // Sprite size scaled cleanly to lane height (crisp, readable, never overlaps lane dividers)
+    const sprSize = Math.round(
+      isNarrow
+        ? Math.min(usableTurfH * 0.275, W * 0.17, 68)
+        : Math.min(usableTurfH * 0.295, 102)
+    );
+    const homeLeftX = startLeftX + Math.round(sprSize * 0.45);
+    const homeRightX = startRightX - Math.round(sprSize * 0.45);
+    const barrierLeftX = midX - Math.round(sprSize * 0.42);
+    const barrierRightX = midX + Math.round(sprSize * 0.42);
+
+    // Running-field pixel dust puffs behind charging feet/wheels
     for (const p of this.fieldDust) {
       const ly = laneYs[p.lane];
-      const homeX = p.side === "player" ? W * 0.11 : W * 0.89;
-      const barrierX = p.side === "player" ? W * 0.455 : W * 0.545;
+      const homeX = p.side === "player" ? homeLeftX : homeRightX;
+      const barrierX = p.side === "player" ? barrierLeftX : barrierRightX;
       const frac = clamp01(p.age / p.life);
-      const px = homeX + (barrierX - homeX) * p.progress + p.dir * frac * sprSize * 0.28;
-      const py = ly + sprSize * 0.04 - frac * sprSize * 0.12;
-      const dustSz = Math.round(sprSize * 0.36 * p.scale * (0.85 + frac * 0.45));
+      const px = homeX + (barrierX - homeX) * p.progress + p.dir * frac * sprSize * 0.32;
+      const py = ly + sprSize * 0.08 - frac * sprSize * 0.10;
+      const dustSz = Math.round(sprSize * 0.36 * p.scale * (0.85 + frac * 0.40));
       this.drawFxFrame(ctx, this.assets.fx.dustPuff, frac, px, py, dustSz, dustSz, p.dir < 0, 1 - frac * 0.55);
     }
 
-    // Render all 8 droids with lively 4-frame articulated modular PNG animation
+    // Render all living droids using their TRUE 2D side-view 4-frame profile PNG sheets!
     const sorted = [...this.droids].sort((a, b) => a.lane - b.lane);
     for (const d of sorted) {
       if (d.ko) continue;
       const ly = laneYs[d.lane];
-      const homeX = d.side === "player" ? W * 0.11 : W * 0.89;
-      const barrierX = d.side === "player" ? W * 0.455 : W * 0.545;
-      const x = homeX + (barrierX - homeX) * d.progress;
+      const homeX = d.side === "player" ? homeLeftX : homeRightX;
+      const barrierX = d.side === "player" ? barrierLeftX : barrierRightX;
+      const x = Math.round(homeX + (barrierX - homeX) * d.progress);
 
+      // Heen en weer facing:
+      // Player advances RIGHT -> flips LEFT on cooldown return!
+      // Enemy advances LEFT -> flips RIGHT on cooldown return!
       const wantFaceRight =
-        (d.side === "player" && d.state === "advance") || (d.side === "enemy" && d.state === "cooldown");
-      const pose = this.computeFieldPose(d);
+        (d.side === "player" && d.state !== "cooldown") ||
+        (d.side === "enemy" && d.state === "cooldown");
 
-      ctx.drawImage(this.assets.edges.shadow_ellipse, x - sprSize * 0.34, ly + sprSize * 0.01, sprSize * 0.68, sprSize * 0.15);
+      const frames = this.assets.run2d?.[d.parts.hd] || this.assets.run2d?.crosser;
+      const frameIdx = d.state === "ready" ? 0 : Math.floor(d.stepPhase) % 4;
+      const frameImg = frames ? frames[frameIdx] : null;
 
-      ctx.save();
-      if (d.state === "cooldown") {
-        ctx.filter = "saturate(0.75) brightness(0.92)";
-      }
-      this.drawArticulatedDroid(
-        ctx,
-        d.parts,
-        d.broken,
-        x,
-        ly - sprSize * 0.82,
-        sprSize,
-        wantFaceRight,
-        pose
+      // Ground contact shadow
+      ctx.drawImage(
+        this.assets.edges.shadow_ellipse,
+        x - sprSize * 0.34,
+        ly + sprSize * 0.05,
+        sprSize * 0.68,
+        sprSize * 0.14
       );
-      ctx.restore();
 
+      // Active Shield Guard aura on the running field
+      if (d.guardActive) {
+        ctx.save();
+        const pulse = 0.55 + Math.sin(this.phaseTime * 8) * 0.20;
+        ctx.strokeStyle = `rgba(56, 189, 248, ${pulse})`;
+        ctx.fillStyle = "rgba(56, 189, 248, 0.16)";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.ellipse(x, ly - sprSize * 0.36, sprSize * 0.44, sprSize * 0.42, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Draw crisp 2D side-profile sprite (zero bounce!)
+      if (frameImg) {
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
+        if (d.state === "cooldown") {
+          ctx.filter = "saturate(0.72) brightness(0.92)";
+        }
+        ctx.translate(x, ly - sprSize * 0.84);
+        if (!wantFaceRight) {
+          ctx.scale(-1, 1);
+        }
+        ctx.drawImage(frameImg, -sprSize / 2, 0, sprSize, sprSize);
+        ctx.restore();
+      }
+
+      // Active chooser indicator ("READY" golden highlight arrow above player droid at START)
+      if (this.phase === "choose" && this.activeChooser?.id === d.id) {
+        const bob = Math.round(Math.sin(this.phaseTime * 10) * 3);
+        const ay = Math.round(ly - sprSize * 0.96 + bob);
+        ctx.save();
+        ctx.fillStyle = "#facc15";
+        ctx.strokeStyle = "#0f172a";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(x - 7, ay - 8);
+        ctx.lineTo(x + 7, ay - 8);
+        ctx.lineTo(x, ay);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Brief "GUARD UP!" callout when Shield activates at center line
+      if (d.shieldBannerTime > 0) {
+        ctx.save();
+        ctx.font = `700 ${isNarrow ? 10 : 12}px ${PIXEL_FONT}`;
+        ctx.textAlign = "center";
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "#0f172a";
+        ctx.fillStyle = "#38bdf8";
+        const gy = Math.round(ly - sprSize * 0.96);
+        ctx.strokeText("GUARD UP!", x, gy);
+        ctx.fillText("GUARD UP!", x, gy);
+        ctx.restore();
+      }
+
+      // Crisp 4-corner target reticle on selected target during command selection
       if (this.phase === "choose" && d.id === this.selectedTargetId) {
-        this.drawTargetReticle(ctx, x, ly - sprSize * 0.36, sprSize * 0.58, sprSize * 0.58);
+        const isAlly = d.side === "player";
+        this.drawTargetReticle(ctx, x, ly - sprSize * 0.38, sprSize * 0.72, sprSize * 0.72, isAlly ? "#4ade80" : "#38bdf8");
       }
     }
 
-    this.drawFieldTopHud(ctx, W, H);
+    // Dark-navy retro GBA Top HUD (ZERO health bars!)
+    this.drawFieldTopHud(ctx, W, H, hudH);
+
+    // CROSSBATTLE START! banner
     if (this.startBannerTime > 0) {
-      const bt = this.startBannerTime / 0.85;
+      const bt = this.startBannerTime / 0.72;
       const alpha = bt > 0.25 ? 1 : bt / 0.25;
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
-      ctx.fillRect(0, H * 0.40, W, H * 0.18);
-      ctx.fillStyle = "#facc15";
+      ctx.fillStyle = "rgba(11, 21, 40, 0.88)";
+      ctx.fillRect(0, H * 0.40, W, H * 0.16);
+      ctx.fillStyle = "#eab308";
       ctx.fillRect(0, H * 0.40, W, 3);
-      ctx.fillRect(0, H * 0.58 - 3, W, 3);
-      ctx.font = `900 ${Math.round(H * 0.08)}px "Impact", "Courier New", monospace`;
+      ctx.fillRect(0, H * 0.56 - 3, W, 3);
+      ctx.font = `700 ${Math.round(Math.min(H * 0.064, W * 0.062))}px ${PIXEL_FONT}`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.lineWidth = 6;
+      ctx.lineWidth = 5;
       ctx.strokeStyle = "#0f172a";
-      ctx.strokeText("CROSSBATTLE START!", W / 2, H * 0.49);
+      ctx.strokeText("CROSSBATTLE START!", W / 2, H * 0.48, W - 24);
       ctx.fillStyle = "#fef08a";
-      ctx.fillText("CROSSBATTLE START!", W / 2, H * 0.49);
+      ctx.fillText("CROSSBATTLE START!", W / 2, H * 0.48, W - 24);
       ctx.restore();
     }
+
+    // TIME UP! banner when 05:00 countdown hits 00:00
+    if (this.phase === "time_up") {
+      ctx.save();
+      ctx.fillStyle = "rgba(11, 21, 40, 0.90)";
+      ctx.fillRect(0, H * 0.39, W, H * 0.18);
+      ctx.fillStyle = "#ef4444";
+      ctx.fillRect(0, H * 0.39, W, 4);
+      ctx.fillRect(0, H * 0.57 - 4, W, 4);
+      ctx.font = `700 ${Math.round(Math.min(H * 0.075, W * 0.085))}px ${PIXEL_FONT}`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = "#0f172a";
+      ctx.strokeText("TIME UP!", W / 2, H * 0.48, W - 24);
+      ctx.fillStyle = "#fef08a";
+      ctx.fillText("TIME UP!", W / 2, H * 0.48, W - 24);
+      ctx.restore();
+    }
+
     if (this.phase === "callout" && this.pendingAction) {
       this.drawWarmCalloutBar(ctx, W, H, this.pendingAction);
     }
   }
 
-  drawTargetReticle(ctx, cx, cy, rw, rh) {
+  drawTargetReticle(ctx, cx, cy, rw, rh, color = "#38bdf8") {
     const pulse = 1 + Math.sin(this.phaseTime * 10) * 0.06;
     const w = rw * pulse;
     const h = rh * pulse;
@@ -720,7 +1232,7 @@ export class BattleEngine {
     const y0 = Math.round(cy - h / 2);
     const x1 = Math.round(cx + w / 2);
     const y1 = Math.round(cy + h / 2);
-    const L = Math.max(10, Math.round(w * 0.28));
+    const L = Math.max(9, Math.round(w * 0.28));
 
     ctx.save();
     ctx.strokeStyle = "#0f172a";
@@ -734,115 +1246,428 @@ export class BattleEngine {
       ctx.stroke();
     };
     drawCorners();
-    ctx.strokeStyle = "#38bdf8";
+    ctx.strokeStyle = color;
     ctx.lineWidth = 3;
     drawCorners();
     ctx.restore();
   }
 
   drawWarmCalloutBar(ctx, W, H, action) {
-    const bw = Math.min(W - 24, 520);
-    const bh = 44;
+    const bw = Math.min(W - 24, 540);
+    const bh = 46;
     const bx = Math.round((W - bw) / 2);
     const by = Math.round(H - bh - 14);
 
     ctx.save();
-    ctx.fillStyle = "#fef3c7";
-    ctx.strokeStyle = "#0f172a";
-    ctx.lineWidth = 4;
+    ctx.fillStyle = "#0b1528";
+    ctx.strokeStyle = "#eab308";
+    ctx.lineWidth = 3;
     ctx.fillRect(bx, by, bw, bh);
     ctx.strokeRect(bx, by, bw, bh);
 
-    ctx.strokeStyle = "#d97706";
-    ctx.lineWidth = 2;
-    ctx.strokeRect(bx + 3, by + 3, bw - 6, bh - 6);
-
-    ctx.fillStyle = "#0f172a";
-    ctx.font = 'bold 16px "Courier New", monospace';
+    ctx.fillStyle = "#fef08a";
+    ctx.font = `700 ${W <= 540 ? 12 : 15}px ${PIXEL_FONT}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    const text = `${action.attacker.name.toUpperCase()} — ${action.partStats.moveName}!`;
-    ctx.fillText(text, W / 2, by + bh / 2 + 1, bw - 16);
+    const aimTag = action.aimSlot ? ` [${action.aimSlot.toUpperCase()}]` : "";
+    const text = `${action.attacker.name.toUpperCase()} — ${action.partStats.moveName}${aimTag}!`;
+    ctx.fillText(text, W / 2, by + bh / 2 + 1, bw - 18);
     ctx.restore();
   }
 
-  drawFieldTopHud(ctx, W, H) {
-    const secs = Math.floor(this.elapsed);
+  makeMetallicBlueGrad(ctx, y0, y1) {
+    const g = ctx.createLinearGradient(0, y0, 0, y1);
+    g.addColorStop(0.0, "#7ab7eb");
+    g.addColorStop(0.17, "#4b86bf");
+    g.addColorStop(0.47, "#26538a");
+    g.addColorStop(0.52, "#1b3d69");
+    g.addColorStop(0.86, "#11284a");
+    g.addColorStop(1.0, "#1f4778");
+    return g;
+  }
+
+  tracePoly(ctx, pts) {
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath();
+  }
+
+  drawMetallicPlate(ctx, pts, y0, y1, rivets = []) {
+    ctx.save();
+    // Outer dark drop contour for crisp separation
+    this.tracePoly(ctx, pts);
+    ctx.fillStyle = this.makeMetallicBlueGrad(ctx, y0, y1);
+    ctx.fill();
+
+    // Brushed steel micro-lines + diagonal metallic reflection sheen inside plate
+    ctx.save();
+    this.tracePoly(ctx, pts);
+    ctx.clip();
+    const minX = Math.min(...pts.map((p) => p[0]));
+    const maxX = Math.max(...pts.map((p) => p[0]));
+    ctx.fillStyle = "rgba(220, 245, 255, 0.045)";
+    for (let sy = y0 + 2; sy < y1; sy += 3) {
+      ctx.fillRect(minX, sy, maxX - minX, 1);
+    }
+    const span = maxX - minX;
+    ctx.fillStyle = "rgba(218, 244, 255, 0.14)";
+    ctx.beginPath();
+    ctx.moveTo(minX + span * 0.16, y0);
+    ctx.lineTo(minX + span * 0.30, y0);
+    ctx.lineTo(minX + span * 0.18, y1);
+    ctx.lineTo(minX + span * 0.04, y1);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = "rgba(180, 228, 255, 0.08)";
+    ctx.beginPath();
+    ctx.moveTo(minX + span * 0.68, y0);
+    ctx.lineTo(minX + span * 0.77, y0);
+    ctx.lineTo(minX + span * 0.65, y1);
+    ctx.lineTo(minX + span * 0.56, y1);
+    ctx.closePath();
+    ctx.fill();
+
+    // Top specular catch-light & bottom shadow bevel
+    ctx.fillStyle = "rgba(228, 246, 255, 0.55)";
+    ctx.fillRect(minX, y0, maxX - minX, 2);
+    ctx.fillStyle = "rgba(4, 14, 30, 0.62)";
+    ctx.fillRect(minX, y1 - 2, maxX - minX, 2);
+    ctx.restore();
+
+    // Crisp outer dark rim + bright silver-cyan metallic bevel
+    this.tracePoly(ctx, pts);
+    ctx.lineJoin = "miter";
+    ctx.strokeStyle = "#061121";
+    ctx.lineWidth = 3.5;
+    ctx.stroke();
+    ctx.strokeStyle = "#9fd4ff";
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Metallic corner rivets
+    for (const [rx, ry] of rivets) {
+      ctx.fillStyle = "#08172b";
+      ctx.fillRect(Math.round(rx) - 1, Math.round(ry) - 1, 3, 3);
+      ctx.fillStyle = "#cdeaff";
+      ctx.fillRect(Math.round(rx) - 1, Math.round(ry) - 1, 2, 2);
+    }
+    ctx.restore();
+  }
+
+  drawSevenSegBar(ctx, x, y, len, thick, horiz) {
+    const r = thick * 0.5;
+    ctx.beginPath();
+    if (horiz) {
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + len - r, y);
+      ctx.lineTo(x + len, y + r);
+      ctx.lineTo(x + len - r, y + thick);
+      ctx.lineTo(x + r, y + thick);
+      ctx.lineTo(x, y + r);
+    } else {
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + thick, y + r);
+      ctx.lineTo(x + thick, y + len - r);
+      ctx.lineTo(x + r, y + len);
+      ctx.lineTo(x, y + len - r);
+      ctx.lineTo(x, y + r);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  drawSevenSegmentDigit(ctx, ch, x, y, w, h, t, litColor, ghostColor) {
+    const MAP = {
+      "0": [1, 1, 1, 1, 1, 1, 0],
+      "1": [0, 1, 1, 0, 0, 0, 0],
+      "2": [1, 1, 0, 1, 1, 0, 1],
+      "3": [1, 1, 1, 1, 0, 0, 1],
+      "4": [0, 1, 1, 0, 0, 1, 1],
+      "5": [1, 0, 1, 1, 0, 1, 1],
+      "6": [1, 0, 1, 1, 1, 1, 1],
+      "7": [1, 1, 1, 0, 0, 0, 0],
+      "8": [1, 1, 1, 1, 1, 1, 1],
+      "9": [1, 1, 1, 1, 0, 1, 1],
+    };
+    const bits = MAP[ch] || MAP["0"];
+    const g = Math.max(0.8, t * 0.24);
+    const hLen = w - t - g * 2;
+    const vLen = (h - t * 1.5) * 0.5 - g;
+    const midY = y + (h - t) * 0.5;
+    const segs = [
+      [x + t * 0.5 + g, y, hLen, t, true],                      // a (top)
+      [x + w - t, y + t * 0.5 + g, vLen, t, false],             // b (top-right)
+      [x + w - t, midY + t * 0.5 + g * 0.5, vLen, t, false],    // c (bot-right)
+      [x + t * 0.5 + g, y + h - t, hLen, t, true],              // d (bottom)
+      [x, midY + t * 0.5 + g * 0.5, vLen, t, false],            // e (bot-left)
+      [x, y + t * 0.5 + g, vLen, t, false],                     // f (top-left)
+      [x + t * 0.5 + g, midY, hLen, t, true],                   // g (middle)
+    ];
+
+    // Dim unlit ghost segments behind every digit
+    ctx.save();
+    ctx.fillStyle = ghostColor;
+    for (let i = 0; i < 7; i++) {
+      const [sx, sy, slen, st, horiz] = segs[i];
+      this.drawSevenSegBar(ctx, sx, sy, slen, st, horiz);
+    }
+
+    // Bright glowing green active segments
+    ctx.fillStyle = litColor;
+    ctx.shadowColor = litColor;
+    ctx.shadowBlur = Math.max(4, t * 1.8);
+    for (let i = 0; i < 7; i++) {
+      if (!bits[i]) continue;
+      const [sx, sy, slen, st, horiz] = segs[i];
+      this.drawSevenSegBar(ctx, sx, sy, slen, st, horiz);
+    }
+    ctx.restore();
+  }
+
+  drawSevenSegmentTime(ctx, mm, ss, cx, cy, digitW, digitH, segT, litColor, ghostColor, colonOn) {
+    const gap = Math.max(3, Math.round(digitW * 0.28));
+    const colonW = Math.max(5, Math.round(segT * 2.2));
+    const totalW = digitW * 4 + gap * 2 + colonW + gap * 1.4;
+    let x = Math.round(cx - totalW / 2);
+    const y = Math.round(cy - digitH / 2);
+
+    this.drawSevenSegmentDigit(ctx, mm[0], x, y, digitW, digitH, segT, litColor, ghostColor);
+    x += digitW + gap;
+    this.drawSevenSegmentDigit(ctx, mm[1], x, y, digitW, digitH, segT, litColor, ghostColor);
+    x += digitW + gap * 0.7;
+
+    // LED Colon dots (ghost + glowing lit)
+    const dotSz = Math.max(2.2, segT * 0.95);
+    const dotX = x + (colonW - dotSz) * 0.5;
+    const dotY1 = y + digitH * 0.30 - dotSz * 0.5;
+    const dotY2 = y + digitH * 0.70 - dotSz * 0.5;
+    ctx.save();
+    ctx.fillStyle = ghostColor;
+    ctx.fillRect(dotX, dotY1, dotSz, dotSz);
+    ctx.fillRect(dotX, dotY2, dotSz, dotSz);
+    if (colonOn) {
+      ctx.fillStyle = litColor;
+      ctx.shadowColor = litColor;
+      ctx.shadowBlur = Math.max(4, segT * 1.6);
+      ctx.fillRect(dotX, dotY1, dotSz, dotSz);
+      ctx.fillRect(dotX, dotY2, dotSz, dotSz);
+    }
+    ctx.restore();
+
+    x += colonW + gap * 0.7;
+    this.drawSevenSegmentDigit(ctx, ss[0], x, y, digitW, digitH, segT, litColor, ghostColor);
+    x += digitW + gap;
+    this.drawSevenSegmentDigit(ctx, ss[1], x, y, digitW, digitH, segT, litColor, ghostColor);
+  }
+
+  drawFieldTopHud(ctx, W, H, hudH = 60) {
+    const secs = Math.ceil(this.timeLeft);
     const mm = String(Math.floor(secs / 60)).padStart(2, "0");
     const ss = String(secs % 60).padStart(2, "0");
     const compact = W <= 540;
 
-    const cw = compact ? Math.min(78, Math.max(66, Math.round(W * 0.20))) : 104;
-    const ch = compact ? 24 : 26;
-    const cx = Math.round((W - cw) / 2);
-    const cy = compact ? 8 : 10;
     ctx.save();
-    ctx.fillStyle = "#14532d";
-    ctx.strokeStyle = "#0f172a";
-    ctx.lineWidth = compact ? 2 : 3;
-    ctx.fillRect(cx, cy, cw, ch);
-    ctx.strokeRect(cx, cy, cw, ch);
-    ctx.fillStyle = "#4ade80";
-    ctx.font = compact ? 'bold 10px "Courier New", monospace' : 'bold 13px "Courier New", monospace';
+    // Dark recessed steel visor backdrop behind top HUD plates
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, hudH);
+    bgGrad.addColorStop(0, "#050d1a");
+    bgGrad.addColorStop(1, "#0b1a30");
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, W, hudH);
+    ctx.fillStyle = "#1c4370";
+    ctx.fillRect(0, hudH - 2, W, 2);
+
+    // Center TIME Trapezoid dimensions (wider at top, angling symmetrically inward)
+    const trapTopW = compact ? 122 : 196;
+    const slant = compact ? 11 : 18;
+    const trapY0 = 2;
+    const trapY1 = hudH + (compact ? 4 : 6);
+    const trapTopL = Math.round((W - trapTopW) / 2);
+    const trapTopR = trapTopL + trapTopW;
+    const trapBotL = trapTopL + slant;
+    const trapBotR = trapTopR - slant;
+
+    // Left (YOU) & Right (OPPONENT) metallic-blue parallelograms angling inward toward trapezoid
+    const margin = compact ? 3 : 10;
+    const gap = compact ? 5 : 12;
+    const py0 = 4;
+    const py1 = hudH - 5;
+    const pSlant = Math.round(slant * ((py1 - py0) / (trapY1 - trapY0)));
+
+    const leftTopR = trapTopL - gap;
+    const leftPts = [
+      [margin, py0],
+      [leftTopR, py0],
+      [leftTopR + pSlant, py1],
+      [margin + pSlant, py1],
+    ];
+    const rightTopL = trapTopR + gap;
+    const rightPts = [
+      [rightTopL, py0],
+      [W - margin, py0],
+      [W - margin - pSlant, py1],
+      [rightTopL - pSlant, py1],
+    ];
+
+    this.drawSideBadge(ctx, leftPts, py0, py1, pSlant, this.playerPortrait, "YOU", false, compact);
+    this.drawSideBadge(ctx, rightPts, py0, py1, pSlant, this.enemyPortrait, this.enemyTamerName, true, compact);
+
+    // Center Metallic-Blue TRAPEZOID TIME Module
+    const trapPts = [
+      [trapTopL, trapY0],
+      [trapTopR, trapY0],
+      [trapBotR, trapY1],
+      [trapBotL, trapY1],
+    ];
+    this.drawMetallicPlate(ctx, trapPts, trapY0, trapY1, [
+      [trapTopL + 7, trapY0 + 6],
+      [trapTopR - 8, trapY0 + 6],
+    ]);
+
+    // Recessed dark glass LCD screen inside the trapezoid
+    const lcdPadX = compact ? 8 : 13;
+    const lcdPadTop = compact ? 5 : 6;
+    const lcdPadBot = compact ? 5 : 6;
+    const lcdY0 = trapY0 + lcdPadTop;
+    const lcdY1 = trapY1 - lcdPadBot;
+    const topFrac = lcdPadTop / (trapY1 - trapY0);
+    const botFrac = (trapY1 - trapY0 - lcdPadBot) / (trapY1 - trapY0);
+    const lcdPts = [
+      [trapTopL + slant * topFrac + lcdPadX, lcdY0],
+      [trapTopR - slant * topFrac - lcdPadX, lcdY0],
+      [trapTopR - slant * botFrac - lcdPadX, lcdY1],
+      [trapTopL + slant * botFrac + lcdPadX, lcdY1],
+    ];
+    ctx.save();
+    this.tracePoly(ctx, lcdPts);
+    const lcdGrad = ctx.createLinearGradient(0, lcdY0, 0, lcdY1);
+    lcdGrad.addColorStop(0, "#031016");
+    lcdGrad.addColorStop(0.55, "#061b23");
+    lcdGrad.addColorStop(1, "#030e14");
+    ctx.fillStyle = lcdGrad;
+    ctx.fill();
+
+    // Subtle LCD scanlines + faint diagonal glass reflection
+    ctx.save();
+    this.tracePoly(ctx, lcdPts);
+    ctx.clip();
+    ctx.fillStyle = "rgba(61, 255, 136, 0.045)";
+    for (let sy = lcdY0 + 1; sy < lcdY1; sy += 2) {
+      ctx.fillRect(trapTopL, sy, trapTopW, 1);
+    }
+    ctx.fillStyle = "rgba(180, 245, 255, 0.07)";
+    ctx.beginPath();
+    ctx.moveTo(lcdPts[0][0], lcdY0);
+    ctx.lineTo(lcdPts[0][0] + (compact ? 26 : 44), lcdY0);
+    ctx.lineTo(lcdPts[0][0] + (compact ? 10 : 18), lcdY1);
+    ctx.lineTo(lcdPts[0][0], lcdY1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // Recessed LCD bezel rim
+    this.tracePoly(ctx, lcdPts);
+    ctx.strokeStyle = "#020810";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(72, 215, 255, 0.36)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Tiny crisp TIME micro-header
+    const litColor = this.timeLeft <= 20 ? "#ff4d6d" : this.timeLeft <= 60 ? "#ffd43b" : "#3dff88";
+    const ghostColor = this.timeLeft <= 20
+      ? "rgba(120, 32, 48, 0.28)"
+      : this.timeLeft <= 60
+      ? "rgba(115, 92, 24, 0.26)"
+      : "rgba(34, 118, 70, 0.26)";
+
+    ctx.fillStyle = "#6ee7b7";
+    ctx.font = `700 ${compact ? 7 : 9}px ${PIXEL_FONT}`;
     ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(compact ? `${mm}:${ss}` : `TIME ${mm}:${ss}`, cx + cw / 2, cy + ch / 2 + 1, cw - 6);
+    ctx.textBaseline = "top";
+    ctx.fillText("TIME", W / 2, lcdY0 + (compact ? 2 : 3));
 
-    const margin = compact ? 6 : 12;
-    const gap = compact ? 6 : 12;
-    const maxBadgeW = Math.floor((W - cw - margin * 2 - gap * 2) / 2);
-    const bw = compact ? Math.max(112, Math.min(144, maxBadgeW)) : Math.min(186, maxBadgeW);
-    const bh = compact ? 44 : 48;
+    // Authentic glowing green 7-segment digital clock digits (MM:SS)
+    const digitW = compact ? 11.5 : 17.5;
+    const digitH = compact ? 19.5 : 27;
+    const segT = compact ? 2.4 : 3.5;
+    const clockCenterY = lcdY0 + (lcdY1 - lcdY0) * (compact ? 0.63 : 0.61);
+    const colonOn = this.phase !== "running" || Math.floor(this.timeLeft * 2) % 2 === 0;
+    this.drawSevenSegmentTime(ctx, mm, ss, W / 2, clockCenterY, digitW, digitH, segT, litColor, ghostColor, colonOn);
+    ctx.restore();
 
-    this.drawSideBadge(ctx, margin, cy, bw, bh, this.playerPortrait, "YOU", this.droids.filter((d) => d.side === "player"), false, compact);
-    this.drawSideBadge(ctx, W - margin - bw, cy, bw, bh, this.enemyPortrait, this.enemyTamerName, this.droids.filter((d) => d.side === "enemy"), true, compact);
     ctx.restore();
   }
 
-  drawSideBadge(ctx, x, y, bw, bh, portraitKey, name, team, alignRight, compact) {
-    ctx.fillStyle = "rgba(15, 23, 42, 0.86)";
-    ctx.strokeStyle = alignRight ? "#ef4444" : "#38bdf8";
-    ctx.lineWidth = compact ? 2 : 2.5;
-    ctx.fillRect(x, y, bw, bh);
-    ctx.strokeRect(x, y, bw, bh);
+  drawSideBadge(ctx, pts, y0, y1, pSlant, portraitKey, name, alignRight, compact) {
+    const bh = y1 - y0;
+    const rivets = alignRight
+      ? [[pts[0][0] + 6, y0 + 5], [pts[1][0] - 8, y0 + 5]]
+      : [[pts[0][0] + 7, y0 + 5], [pts[1][0] - 7, y0 + 5]];
+    this.drawMetallicPlate(ctx, pts, y0, y1, rivets);
 
-    const pSize = compact ? 32 : 40;
-    const pPad = Math.floor((bh - pSize) / 2);
+    // Chamfered metallic portrait frame inside safe zone of the parallelogram
+    const pSize = bh - (compact ? 8 : 9);
+    const py = Math.round(y0 + (bh - pSize) / 2);
+    const px = alignRight
+      ? Math.round(pts[2][0] - pSize - (compact ? 3 : 7))
+      : Math.round(pts[3][0] + (compact ? 3 : 7));
+
     const pImg = this.assets.portraits[portraitKey] || this.assets.portraits.cap;
-    const px = alignRight ? x + bw - pSize - pPad : x + pPad;
-    ctx.drawImage(pImg, px, y + pPad, pSize, pSize);
+    const ch = compact ? 3 : 4;
+    const pPoly = [
+      [px + ch, py],
+      [px + pSize - ch, py],
+      [px + pSize, py + ch],
+      [px + pSize, py + pSize - ch],
+      [px + pSize - ch, py + pSize],
+      [px + ch, py + pSize],
+      [px, py + pSize - ch],
+      [px, py + ch],
+    ];
+    ctx.save();
+    this.tracePoly(ctx, pPoly);
+    ctx.fillStyle = "#08172b";
+    ctx.fill();
+    ctx.save();
+    this.tracePoly(ctx, pPoly);
+    ctx.clip();
+    ctx.drawImage(pImg, px + 2, py + 2, pSize - 4, pSize - 4);
+    ctx.restore();
+    this.tracePoly(ctx, pPoly);
+    ctx.strokeStyle = "#9fd4ff";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
 
-    const tx = alignRight ? x + 6 : x + pSize + pPad + 6;
-    const maxTextW = Math.max(40, bw - pSize - pPad - 12);
+    // Crisp fighter name (NO HP pips, NO HP bars!)
+    const textGap = compact ? 5 : 10;
+    const midEdgeL = (pts[0][0] + pts[3][0]) * 0.5;
+    const midEdgeR = (pts[1][0] + pts[2][0]) * 0.5;
+    const maxTextW = alignRight
+      ? Math.max(46, px - textGap - (midEdgeL + (compact ? 5 : 9)))
+      : Math.max(46, (midEdgeR - (compact ? 5 : 9)) - (px + pSize + textGap));
+
     const upperName = String(name || "").toUpperCase();
-    ctx.fillStyle = "#f8fafc";
-    let fontSize = compact ? 10 : 11;
-    ctx.font = `bold ${fontSize}px "Courier New", monospace`;
-    while (fontSize > 8 && ctx.measureText(upperName).width > maxTextW) {
-      fontSize -= 1;
-      ctx.font = `bold ${fontSize}px "Courier New", monospace`;
+    let fontSize = compact ? 10 : 15;
+    ctx.font = `700 ${fontSize}px ${PIXEL_FONT}`;
+    while (fontSize > 7 && ctx.measureText(upperName).width > maxTextW) {
+      fontSize -= 0.5;
+      ctx.font = `700 ${fontSize}px ${PIXEL_FONT}`;
     }
-    ctx.textAlign = "left";
-    ctx.textBaseline = "top";
-    ctx.fillText(upperName, tx, y + (compact ? 5 : 6), maxTextW);
+    ctx.textBaseline = "middle";
+    const textY = y0 + bh / 2 + 1;
+    const textX = alignRight ? px - textGap : px + pSize + textGap;
+    ctx.textAlign = alignRight ? "right" : "left";
 
-    const pipStep = Math.floor(Math.min(compact ? 15 : 19, maxTextW / 4));
-    const pipW = Math.max(7, pipStep - 3);
-    const pipH = compact ? 4 : 5;
-    const rowStep = compact ? 7 : 8;
-    team.forEach((d, idx) => {
-      const py = y + (compact ? 19 : 22) + idx * rowStep;
-      ["hd", "ra", "la", "lg"].forEach((s, si) => {
-        const ratio = d.hp[s] / d.maxHp[s];
-        ctx.fillStyle = d.broken[s] ? "#475569" : ratio > 0.5 ? "#22c55e" : ratio > 0.25 ? "#facc15" : "#ef4444";
-        ctx.fillRect(tx + si * pipStep, py, pipW, pipH);
-      });
-    });
+    ctx.fillStyle = "#051022";
+    ctx.fillText(upperName, textX + 1, textY + 1.5, maxTextW);
+    ctx.fillStyle = "#f0f9ff";
+    ctx.fillText(upperName, textX, textY, maxTextW);
   }
 
-  // ============================================================
-  // 100% UI-FREE MEADOW CUTOVER STAGE (ARTICULATED + PIXEL FX)
-  // ============================================================
   renderCutoverStage(ctx, W, H) {
     const bg = this.assets.backgrounds.battle_meadow;
     const { attacker, slot, target, partStats } = this.pendingAction;
@@ -1255,7 +2080,7 @@ export class BattleEngine {
         const pulse = 1 + Math.sin(t * 28) * 0.04;
         ctx.translate(W * 0.5, H * 0.14);
         ctx.scale(pulse, pulse);
-        ctx.font = `900 ${Math.round(Math.min(H * 0.095, W * 0.105))}px "Impact", "Arial Black", "Courier New", monospace`;
+        ctx.font = `700 ${Math.round(Math.min(H * 0.088, W * 0.092))}px ${PIXEL_FONT}`;
         ctx.textAlign = "center";
         ctx.lineWidth = Math.max(5, Math.round(Math.min(W, H) * 0.012));
         ctx.strokeStyle = "#0f172a";
@@ -1269,7 +2094,7 @@ export class BattleEngine {
       } else {
         const calloutSz = Math.round(Math.min(H * 0.068, W * 0.082));
         const calloutX = Math.max(W * 0.28, Math.min(W * 0.72, dx));
-        ctx.font = `900 ${calloutSz}px "Courier New", monospace`;
+        ctx.font = `700 ${Math.round(calloutSz * 0.88)}px ${PIXEL_FONT}`;
         ctx.textAlign = "center";
         ctx.lineWidth = Math.max(4, Math.round(calloutSz * 0.14));
         ctx.strokeStyle = "#0f172a";
@@ -1282,7 +2107,7 @@ export class BattleEngine {
       ctx.save();
       const popY = dy + spriteSize * 0.48 - ct * 20;
       const dmgX = dx + (defOnRight ? -spriteSize * 0.18 : spriteSize * 0.18);
-      ctx.font = `900 ${Math.round(Math.min(H * 0.088, W * 0.115))}px "Courier New", monospace`;
+      ctx.font = `700 ${Math.round(Math.min(H * 0.082, W * 0.105))}px ${PIXEL_FONT}`;
       ctx.textAlign = "center";
       ctx.lineWidth = 7;
       ctx.strokeStyle = "#0f172a";

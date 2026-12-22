@@ -39,6 +39,7 @@ const ui = {
   battleCmd: document.getElementById("battle-cmd"),
   battleCmdTitle: document.getElementById("battle-cmd-title"),
   battleCmdBtns: document.getElementById("battle-cmd-buttons"),
+  battleCmdSub: document.getElementById("battle-cmd-sub"),
   btnCycleTarget: document.getElementById("btn-cycle-target"),
   resultModal: document.getElementById("battle-result-modal"),
   resultTitle: document.getElementById("result-title"),
@@ -543,7 +544,10 @@ function startBattle(meta) {
   ui.title.classList.remove("visible");
   ui.hud.classList.add("hidden");
   ui.battleCmd.classList.add("hidden");
+  ui.battleCmdSub.classList.add("hidden");
   audioPlay("crossbattle", true);
+
+  let cmdState = { droid: null, foes: [], allies: [], selectedSlot: null, targetId: null };
 
   const updateTargetBtn = (foes, selectedId) => {
     ui.btnCycleTarget.classList.toggle("hidden", foes.length <= 1);
@@ -554,6 +558,193 @@ function startBattle(meta) {
     ui.btnCycleTarget.textContent = isTouchOrNarrow
       ? `TARGET: ${idx}/${foes.length} ▸`
       : `TARGET ${idx}/${foes.length} (TAB) ▸`;
+  };
+
+  const renderSubPicker = () => {
+    const { droid, foes, allies, selectedSlot } = cmdState;
+    if (!droid || !selectedSlot) {
+      ui.battleCmdSub.classList.add("hidden");
+      ui.battleCmdSub.innerHTML = "";
+      return;
+    }
+    const st = getPartStats(droid.parts[selectedSlot], selectedSlot);
+    ui.battleCmdSub.innerHTML = "";
+    ui.battleCmdSub.classList.remove("hidden");
+
+    // 1. REPAIR -> pick ally bot
+    if (st.type === "Repair") {
+      const lbl = document.createElement("span");
+      lbl.className = "cmd-sub-label";
+      lbl.textContent = "REPAIR ALLY:";
+      ui.battleCmdSub.appendChild(lbl);
+      for (const ally of allies) {
+        const b = document.createElement("button");
+        b.className = "cmd-sub-btn repair-pick";
+        b.innerHTML = `<span class="cmd-sub-txt">${ally.name.toUpperCase()}</span>`;
+        b.addEventListener("click", () => battle.selectPlayerCommand(selectedSlot, ally.id, null));
+        ui.battleCmdSub.appendChild(b);
+      }
+      return;
+    }
+
+    // 2. RANDOM HIT with 2+ enemies -> pick enemy bot
+    if (!st.aim) {
+      const lbl = document.createElement("span");
+      lbl.className = "cmd-sub-label";
+      lbl.textContent = "TARGET BOT:";
+      ui.battleCmdSub.appendChild(lbl);
+      for (const foe of foes) {
+        const b = document.createElement("button");
+        b.className = "cmd-sub-btn" + (foe.id === cmdState.targetId ? " active" : "");
+        b.innerHTML = `<span class="cmd-sub-txt">${foe.name.toUpperCase()}</span>`;
+        b.addEventListener("click", () => battle.selectPlayerCommand(selectedSlot, foe.id, null));
+        ui.battleCmdSub.appendChild(b);
+      }
+      return;
+    }
+
+    // 3. AIM PART -> pick enemy bot (if 2+) AND pick target part (HD / LA / RA / LG) with ARMOR GUARD nerf!
+    if (foes.length > 1) {
+      const botWrap = document.createElement("div");
+      botWrap.className = "cmd-sub-row";
+      const botLbl = document.createElement("span");
+      botLbl.className = "cmd-sub-label";
+      botLbl.textContent = "BOT:";
+      botWrap.appendChild(botLbl);
+      for (const foe of foes) {
+        const b = document.createElement("button");
+        b.className = "cmd-sub-btn bot-tab" + (foe.id === cmdState.targetId ? " active" : "");
+        b.innerHTML = `<span class="cmd-sub-txt">${foe.name.toUpperCase()}</span>`;
+        b.addEventListener("click", () => {
+          cmdState.targetId = foe.id;
+          battle.setSelectedTarget(foe.id);
+          renderSubPicker();
+        });
+        botWrap.appendChild(b);
+      }
+      ui.battleCmdSub.appendChild(botWrap);
+    }
+
+    const activeFoe = foes.find((f) => f.id === cmdState.targetId) || foes[0];
+    const headGuarded = battle.isHeadGuarded(activeFoe);
+
+    const partRow = document.createElement("div");
+    partRow.className = "cmd-sub-row";
+    const lbl = document.createElement("span");
+    lbl.className = "cmd-sub-label";
+    lbl.textContent = "AIM TARGET:";
+    partRow.appendChild(lbl);
+
+    for (const [pslot, plabel] of [["hd", "HD"], ["la", "LA"], ["ra", "RA"], ["lg", "LG"]]) {
+      const isBroken = activeFoe.broken[pslot];
+      const b = document.createElement("button");
+      b.className = "cmd-sub-btn part-pick" + (pslot === "hd" && headGuarded && !isBroken ? " guarded" : "");
+      b.disabled = isBroken;
+      if (isBroken) {
+        b.innerHTML = `<span class="cmd-sub-txt">${plabel} X</span>`;
+      } else if (pslot === "hd" && headGuarded) {
+        b.innerHTML = `<span class="cmd-sub-txt">HD -50%</span>`;
+        b.title = "ARMOR GUARD: Break enemy arms first for full Head damage!";
+      } else {
+        b.innerHTML = `<span class="cmd-sub-txt">${plabel}</span>`;
+      }
+      b.addEventListener("click", () => battle.selectPlayerCommand(selectedSlot, activeFoe.id, pslot));
+      partRow.appendChild(b);
+    }
+    ui.battleCmdSub.appendChild(partRow);
+  };
+
+  const handlePartClick = (slot) => {
+    const { droid, foes, allies } = cmdState;
+    if (!droid) return;
+    if (droid.broken[slot]) return;
+    if (slot === "hd" && droid.headAmmo <= 0) return;
+
+    const st = getPartStats(droid.parts[slot], slot);
+
+    // SHIELD: instant launch!
+    if (st.type === "Shield") {
+      battle.selectPlayerCommand(slot, droid.id, null);
+      return;
+    }
+
+    // REPAIR: instant launch if solo, else pick ally
+    if (st.type === "Repair") {
+      if (allies.length <= 1) {
+        battle.selectPlayerCommand(slot, droid.id, null);
+        return;
+      }
+      cmdState.selectedSlot = slot;
+      renderPartButtons();
+      renderSubPicker();
+      return;
+    }
+
+    // RANDOM HIT: instant launch in 1v1, else pick enemy bot
+    if (!st.aim) {
+      if (foes.length <= 1) {
+        battle.selectPlayerCommand(slot, foes[0].id, null);
+        return;
+      }
+      cmdState.selectedSlot = slot;
+      renderPartButtons();
+      renderSubPicker();
+      return;
+    }
+
+    // AIM PART: always open inline AIM TARGET (HD / LA / RA / LG + enemy bot if 2+)
+    cmdState.selectedSlot = slot;
+    renderPartButtons();
+    renderSubPicker();
+  };
+
+  const renderPartButtons = () => {
+    const { droid, selectedSlot } = cmdState;
+    if (!droid) return;
+    ui.battleCmdBtns.innerHTML = "";
+    const slots = [
+      ["hd", "HEAD"],
+      ["la", "LEFT ARM"],
+      ["ra", "RIGHT ARM"],
+    ];
+    for (const [slot, label] of slots) {
+      const st = getPartStats(droid.parts[slot], slot);
+      const broken = droid.broken[slot];
+      const outOfAmmo = slot === "hd" && droid.headAmmo <= 0;
+      const disabled = broken || outOfAmmo;
+      const speedTier = st.speedTier || "MED";
+      const speedCls = speedTier === "FAST" ? "spd-fast" : speedTier === "SLOW" ? "spd-slow" : "spd-med";
+      const tagHtml =
+        st.type === "Repair"
+          ? '<span class="cmd-tag tag-repair">+ REPAIR</span>'
+          : st.type === "Shield"
+          ? '<span class="cmd-tag tag-shield">[S] SHIELD</span>'
+          : st.aim
+          ? '<span class="cmd-tag tag-aim">[+] AIM</span>'
+          : '<span class="cmd-tag tag-rnd">RANDOM HIT</span>';
+      const ammoHtml =
+        slot === "hd"
+          ? `<span class="cmd-ammo ${outOfAmmo ? "empty" : ""}">${droid.headAmmo}/${droid.maxHeadAmmo}</span>`
+          : "";
+
+      const b = document.createElement("button");
+      b.className = "cmd-btn" + (selectedSlot === slot ? " selected" : "");
+      b.dataset.slot = slot;
+      b.disabled = disabled;
+      b.innerHTML = `
+        <div class="cmd-card-head">
+          <span class="cmd-slot">${label}</span>
+          ${ammoHtml}
+        </div>
+        <div class="cmd-name">${broken ? "BROKEN" : outOfAmmo ? "NO AMMO" : st.name}</div>
+        <div class="cmd-card-foot">
+          <span class="cmd-speed ${speedCls}">${speedTier}</span>
+          ${tagHtml}
+        </div>
+      `;
+      b.addEventListener("click", () => handlePartClick(slot));
+      ui.battleCmdBtns.appendChild(b);
+    }
   };
 
   battle = new BattleEngine(
@@ -573,51 +764,37 @@ function startBattle(meta) {
       },
       onTargetChanged: (selectedId) => {
         if (!battle) return;
+        cmdState.targetId = selectedId;
         updateTargetBtn(battle.getLiving("enemy"), selectedId);
+        if (cmdState.selectedSlot) renderSubPicker();
       },
-      onShowCommand: (droid, foes, selectedId) => {
-        const isNarrow = window.innerWidth <= 640;
-        ui.battleCmdTitle.textContent = isNarrow
-          ? `${droid.name.toUpperCase()} — PICK PART`
-          : `${droid.name.toUpperCase()} — CHOOSE PART (1 / 2 / 3)`;
+      onShowCommand: (droid, foes, allies, selectedId) => {
+        cmdState = { droid, foes, allies, selectedSlot: null, targetId: selectedId };
+        ui.battleCmdTitle.textContent = droid.name.toUpperCase();
         updateTargetBtn(foes, selectedId);
-        ui.battleCmdBtns.innerHTML = "";
-        const slots = [
-          ["hd", "1 • HEAD"],
-          ["la", "2 • LEFT ARM"],
-          ["ra", "3 • RIGHT ARM"],
-        ];
-        for (const [slot, label] of slots) {
-          const st = getPartStats(droid.parts[slot], slot);
-          const broken = droid.broken[slot];
-          const b = document.createElement("button");
-          b.className = "cmd-btn";
-          b.disabled = broken;
-          b.innerHTML = `
-            <div class="cmd-slot">${label}</div>
-            <div class="cmd-name">${broken ? "BROKEN (EXO)" : st.moveName}</div>
-            <div class="cmd-meta">${st.type} • PWR ${st.power}</div>
-          `;
-          b.addEventListener("click", () => battle.selectPlayerCommand(slot));
-          ui.battleCmdBtns.appendChild(b);
-        }
+        renderPartButtons();
+        renderSubPicker();
         ui.battleCmd.classList.remove("hidden");
       },
       onHideCommand: () => {
+        cmdState.selectedSlot = null;
+        ui.battleCmdSub.classList.add("hidden");
+        ui.battleCmdSub.innerHTML = "";
         ui.battleCmd.classList.add("hidden");
       },
-      onBattleEnd: (won) => handleBattleEnd(won),
+      onBattleEnd: (won, info) => handleBattleEnd(won, info),
     }
   );
+  window.__xdDebug = { getBattle: () => battle };
 }
 
-function handleBattleEnd(won) {
+function handleBattleEnd(won, info = {}) {
   ui.battleCmd.classList.add("hidden");
   ui.resultLoot.innerHTML = "";
 
   if (won) {
     audioSfx("victory");
-    ui.resultTitle.textContent = "CROSSBATTLE VICTORY!";
+    ui.resultTitle.textContent = info?.reason === "time_up" ? "TIME UP — VICTORY!" : "CROSSBATTLE VICTORY!";
     const lootList = [];
     const pool = [...new Set(activeBattleMeta.lootPool || ["zeta"])];
     const slots = ["hd", "la", "ra", "lg"];
@@ -682,7 +859,7 @@ function handleBattleEnd(won) {
     saveState();
   } else {
     audioSfx("defeat");
-    ui.resultTitle.textContent = "DEFEAT — REGROUP!";
+    ui.resultTitle.textContent = info?.reason === "time_up" ? "TIME UP — DEFEAT!" : "DEFEAT — REGROUP!";
     ui.resultSub.textContent = "Your X Droid was repaired automatically. Swap parts in your Droid Deck and try again!";
   }
 
@@ -837,9 +1014,9 @@ function bindEvents() {
     }
 
     if (mode === "battle" && battle && battle.phase === "choose") {
-      if (k === "1") battle.selectPlayerCommand("hd");
-      if (k === "2") battle.selectPlayerCommand("la");
-      if (k === "3") battle.selectPlayerCommand("ra");
+      if (k === "1") ui.battleCmdBtns.querySelector('[data-slot="hd"]')?.click();
+      if (k === "2") ui.battleCmdBtns.querySelector('[data-slot="la"]')?.click();
+      if (k === "3") ui.battleCmdBtns.querySelector('[data-slot="ra"]')?.click();
       if (k === "tab" || k === "arrowup" || k === "arrowdown") {
         e.preventDefault();
         battle.cycleTarget(1);
