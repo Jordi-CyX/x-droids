@@ -6,16 +6,17 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="X Droids" />
-  <meta name="theme-color" content="#0b1a2e" />
-  <title>X Droids — Alpha 1.3</title>
-  <link rel="manifest" href="manifest.webmanifest" />
-  <link rel="apple-touch-icon" sizes="180x180" href="assets/icons/apple-touch-icon.png" />
-  <link rel="icon" type="image/png" sizes="192x192" href="assets/icons/icon-192.png" />
+  <meta name="apple-mobile-web-app-title" content="X-Droids" />
+  <meta name="theme-color" content="#01031A" />
+  <title>X-Droids - Battle of Neopolis</title>
+  <link rel="manifest" href="manifest.webmanifest?v=neopolis" />
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/icons/apple-touch-icon.png?v=neopolis" />
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/icons/icon-192.png?v=neopolis" />
+  <link rel="shortcut icon" type="image/png" href="assets/icons/icon-192.png?v=neopolis" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@600;700&family=Silkscreen:wght@400;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=neopolis" />
 </head>
 <body>
   <div id="app">
@@ -24,48 +25,49 @@
     <!-- Loading Overlay -->
     <div id="loading-screen" class="overlay visible">
       <div class="gba-panel loading-box">
-        <div class="loading-title">X DROIDS</div>
+        <div class="loading-title">X-DROIDS</div>
+        <div class="loading-subtitle">BATTLE OF NEOPOLIS</div>
         <div class="loading-sub">Loading 32-Bit GBA Pixel-Art Assets...</div>
       </div>
     </div>
 
-    <!-- Title Screen -->
+    <!-- Title Screen — X-Droids - Battle of Neopolis -->
     <div id="title-screen" class="overlay">
-      <div class="title-wrap">
-        <div class="title-badge">ALPHA 1.3 • 32-BIT GBA EDITION</div>
-        <h1 class="title-logo">X DROIDS</h1>
-        <p class="title-tagline">Modular Battle Droids • CrossBattles • Colosseum Circuit</p>
-        <div class="title-droids">
-          <img src="map-builder/assets/droids/crosser/full.png" alt="Crosser" class="pixel-art title-droid d1" />
-          <img src="map-builder/assets/droids/zeta/full.png" alt="Zeta" class="pixel-art title-droid d2" />
-          <img src="map-builder/assets/droids/grave/full.png" alt="Grave" class="pixel-art title-droid d3" />
+      <div class="title-stage">
+        <div class="title-hero-frame">
+          <img src="assets/ui/title-screen.png?v=neopolis" alt="X-Droids - Battle of Neopolis" class="title-hero-art pixel-art" />
+          <div class="title-hero-vignette" aria-hidden="true"></div>
         </div>
-        <div class="title-press-start">TAP / PRESS START</div>
-        <div class="title-actions">
-          <button id="btn-new-game" class="gba-btn primary">NEW GAME</button>
-          <button id="btn-continue" class="gba-btn secondary hidden">CONTINUE</button>
-          <button id="btn-watch-intro" class="gba-btn secondary">WATCH INTRO</button>
+
+        <div class="title-cta-dock">
+          <img src="assets/ui/logo.png?v=neopolis" alt="X-Droids - Battle of Neopolis" class="title-desktop-logo pixel-art" />
+          <div class="title-press-start"><span>TAP / PRESS START</span></div>
+          <div class="title-actions">
+            <button id="btn-new-game" class="gba-btn primary"><span>NEW GAME</span></button>
+            <button id="btn-continue" class="gba-btn secondary hidden"><span>CONTINUE</span></button>
+            <button id="btn-watch-intro" class="gba-btn secondary"><span>WATCH INTRO</span></button>
+          </div>
+          <div class="title-hint">Tap / Click to Walk &amp; Interact • WASD / Arrows • M: Droid Deck</div>
         </div>
-        <div class="title-hint">Tap / Click to Walk &amp; Interact • WASD / Arrows on Desktop • M: Droid Deck</div>
       </div>
     </div>
 
     <!-- Top Overworld HUD (Hidden in Title, Cutscene & Battle) -->
     <div id="overworld-hud" class="hidden">
       <div class="hud-left">
-        <span id="hud-zone" class="hud-zone">YOUR BEDROOM</span>
+        <span id="hud-zone" class="hud-zone"><span>YOUR BEDROOM</span></span>
         <span id="hud-objective" class="hud-objective">Read Maya's message on your Comm-Terminal</span>
       </div>
       <div class="hud-right">
-        <button id="btn-open-deck" class="gba-chip-btn deck-btn hidden" title="Open Droid Deck (M)">DECK</button>
-        <button id="btn-mute" class="gba-chip-btn" title="Toggle Music &amp; SFX">AUDIO ON</button>
+        <button id="btn-open-deck" class="gba-chip-btn deck-btn hidden" title="Open Droid Deck (M)"><span>DECK</span></button>
+        <button id="btn-mute" class="gba-chip-btn" title="Toggle Music &amp; SFX"><span>AUDIO ON</span></button>
       </div>
     </div>
 
     <!-- Cutscene Skip Button -->
-    <button id="btn-skip-cutscene" class="gba-chip-btn skip-btn hidden">SKIP INTRO &raquo;</button>
+    <button id="btn-skip-cutscene" class="gba-chip-btn skip-btn hidden"><span>SKIP INTRO &raquo;</span></button>
 
-    <!-- Golden 32-Bit GBA Dialogue Box -->
+    <!-- Neopolis 32-Bit GBA Dialogue Box -->
     <div id="dialogue-box" class="hidden" role="button" tabindex="0">
       <div class="dlg-inner">
         <img id="dlg-portrait" class="dlg-portrait pixel-art hidden" alt="" />
@@ -82,10 +84,10 @@
       <div class="gba-panel modal-wide">
         <div class="modal-header">
           <div>
-            <h2>CHOOSE YOUR FIRST X DROID</h2>
+            <h2>CHOOSE YOUR FIRST X-DROID</h2>
             <p class="modal-sub">Maya prepared 3 modular starters. Your partner will follow you across Starter Town!</p>
           </div>
-          <button id="btn-close-starter" class="gba-chip-btn">CLOSE</button>
+          <button id="btn-close-starter" class="gba-chip-btn"><span>CLOSE</span></button>
         </div>
         <div id="starter-grid" class="starter-grid"></div>
       </div>
@@ -96,7 +98,7 @@
       <div class="battle-cmd-top">
         <div class="battle-cmd-droid">
           <span id="battle-cmd-title">CROSSER</span>
-          <span class="cmd-ready-badge">READY</span>
+          <span class="cmd-ready-badge"><span>READY</span></span>
         </div>
         <button id="btn-cycle-target" class="gba-chip-btn hidden">TARGET 1/3 &#9656;</button>
       </div>
@@ -110,7 +112,7 @@
         <h2 id="result-title">VICTORY!</h2>
         <p id="result-sub"></p>
         <div id="result-loot" class="result-loot"></div>
-        <button id="btn-result-continue" class="gba-btn primary">CONTINUE</button>
+        <button id="btn-result-continue" class="gba-btn primary"><span>CONTINUE</span></button>
       </div>
     </div>
 
@@ -120,9 +122,9 @@
         <div class="modal-header">
           <div>
             <h2>DROID DECK</h2>
-            <p class="modal-sub">Inspect your X Droid squad and swap earned Head, Left Arm, Right Arm, and Leg PNG parts.</p>
+            <p class="modal-sub">Inspect your X-Droid squad and swap earned Head, Left Arm, Right Arm, and Leg PNG parts.</p>
           </div>
-          <button id="btn-close-bay" class="gba-chip-btn">CLOSE</button>
+          <button id="btn-close-bay" class="gba-chip-btn"><span>CLOSE</span></button>
         </div>
         <div class="bay-layout">
           <div class="bay-preview-col">
@@ -141,10 +143,10 @@
       <div class="gba-panel modal-wide">
         <div class="modal-header">
           <div>
-            <h2>X DROID CROSSBATTLE COLOSSEUM</h2>
-            <p class="modal-sub">Win all 3 CrossBattle tournament rounds to become Starter Town's Colosseum Champion!</p>
+            <h2>X-DROID CROSSBATTLE COLOSSEUM</h2>
+            <p class="modal-sub">Win all 3 CrossBattle tournament rounds to become Neopolis Colosseum Champion!</p>
           </div>
-          <button id="btn-close-colosseum" class="gba-chip-btn">CLOSE</button>
+          <button id="btn-close-colosseum" class="gba-chip-btn"><span>CLOSE</span></button>
         </div>
         <div id="colosseum-rounds" class="colosseum-rounds"></div>
       </div>
@@ -152,6 +154,6 @@
   </div>
 
   <script src="audio.js"></script>
-  <script type="module" src="js/main.js"></script>
+  <script type="module" src="js/main.js?v=neopolis"></script>
 </body>
 </html>

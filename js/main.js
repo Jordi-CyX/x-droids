@@ -341,7 +341,7 @@ function openStarterPicker(highlightId = "crosser") {
       <img src="map-builder/assets/droids/${id}/full.png" alt="${a.name}" class="pixel-art" />
       <h3>${a.name.toUpperCase()}</h3>
       <div class="starter-role">${a.role}</div>
-      <div style="font-size:12px;color:#475569;">${a.tagline}</div>
+      <div style="font-size:12px;color:#D6D5DB;">${a.tagline}</div>
       <div class="starter-stats">
         <div><b>HD:</b> ${a.parts.hd.name} (HP ${a.parts.hd.hp}, PWR ${a.parts.hd.power})</div>
         <div><b>LA:</b> ${a.parts.la.name} (HP ${a.parts.la.hp}, PWR ${a.parts.la.power})</div>
@@ -439,14 +439,14 @@ function openColosseumModal() {
       <div class="round-head">
         <img src="map-builder/assets/characters/portrait_${r.portrait}.png" alt="${r.opponentName}" class="pixel-art" />
         <div>
-          <div style="font-size:11px;font-weight:900;color:#b45309;">${r.title}</div>
+          <div style="font-size:11px;font-weight:900;color:#FCC43C;">${r.title}</div>
           <div style="font-size:15px;font-weight:900;">${r.opponentName}</div>
-          <div style="font-size:11px;color:${cleared ? "#16a34a" : "#64748b"};font-weight:800;">
+          <div style="font-size:11px;color:${cleared ? "#FCC43C" : "#426FC1"};font-weight:800;">
             ${cleared ? "CLEARED" : unlocked ? "READY" : "LOCKED"}
           </div>
         </div>
       </div>
-      <div style="font-size:12px;color:#334155;">Squad: ${r.enemies.map((e) => e.name).join(" + ")}</div>
+      <div style="font-size:12px;color:#D6D5DB;">Squad: ${r.enemies.map((e) => e.name).join(" + ")}</div>
       <button class="gba-btn ${unlocked ? "primary" : "secondary"}" ${unlocked ? "" : "disabled"}>
         ${cleared ? "REMATCH" : unlocked ? "ENTER ARENA" : "LOCKED"}
       </button>
@@ -888,9 +888,9 @@ function loop(ts) {
   } else if (mode === "battle" && battle) {
     battle.update(dt);
     battle.render(ctx, canvas.width, canvas.height);
-  } else if (mode === "title" && assets) {
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(assets.backgrounds.battle_meadow, 0, 0, canvas.width, canvas.height);
+  } else if (mode === "title") {
+    ctx.fillStyle = "#01031A";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
 
   requestAnimationFrame(loop);
@@ -912,12 +912,18 @@ function renderCutscene(ctx, W, H) {
   const bx = (W - bw) / 2;
   const by = isNarrow ? 52 : 22;
   const bh = isNarrow ? 38 : 42;
-  ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
-  ctx.strokeStyle = "#eab308";
+  ctx.beginPath();
+  ctx.moveTo(bx + 12, by);
+  ctx.lineTo(bx + bw + 12, by);
+  ctx.lineTo(bx + bw, by + bh);
+  ctx.lineTo(bx, by + bh);
+  ctx.closePath();
+  ctx.fillStyle = "rgba(0, 11, 49, 0.94)";
+  ctx.fill();
+  ctx.strokeStyle = "#FCC43C";
   ctx.lineWidth = 3;
-  ctx.fillRect(bx, by, bw, bh);
-  ctx.strokeRect(bx, by, bw, bh);
-  ctx.fillStyle = "#fef08a";
+  ctx.stroke();
+  ctx.fillStyle = "#FCC43C";
   ctx.font = isNarrow ? '900 14px "Courier New", monospace' : '900 18px "Courier New", monospace';
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";

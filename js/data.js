@@ -106,7 +106,7 @@ export const ARCHETYPES = {
     role: "Field Support",
     tagline: "Nano-repair support droid that restores damaged teammate limbs.",
     starter: false,
-    accent: "#10b981",
+    accent: "#426FC1",
     parts: {
       hd: { name: "Medic Halo", hp: 58, power: 28, acc: 100, style: "repair", moveName: "NANO MEND", type: "Repair", speedTier: "MED", chargeMult: 1.00, coolMult: 0.98, aim: false, maxAmmo: 3 },
       la: { name: "Repair Emitter", hp: 52, power: 22, acc: 100, style: "repair", moveName: "PATCH PULSE", type: "Repair", speedTier: "FAST", chargeMult: 1.28, coolMult: 1.25, aim: false },

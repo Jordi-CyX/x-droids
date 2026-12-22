@@ -193,6 +193,8 @@ export async function loadAllAssets() {
   add("bg:lab", `${GM}/lab_bg.png`);
   add("bg:colosseum", `${GM}/colosseum_bg.png`);
   add("emblem:ai_core", `${GM}/ai_core_emblem.png`);
+  add("ui:logo", "assets/ui/logo.png");
+  add("ui:title_screen", "assets/ui/title-screen.png");
 
   // 8 Modular X Droid Archetypes (full, field, core, hd, la, ra, lg)
   for (const id of DROID_ARCHETYPE_IDS) {
@@ -315,7 +317,8 @@ export async function loadAllAssets() {
   }
 
   const emblems = { aiCore: raw["emblem:ai_core"] };
-  return { ground, edges, objects, portraits, sprites, droids, backgrounds, emblems, fx, run2d };
+  const ui = { logo: raw["ui:logo"], titleScreen: raw["ui:title_screen"] };
+  return { ground, edges, objects, portraits, sprites, droids, backgrounds, emblems, ui, fx, run2d };
 }
 
 // Cache composited 128x128 modular droid PNGs for crisp 60fps battle & deck rendering

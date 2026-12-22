@@ -561,9 +561,9 @@ export class BattleEngine {
       }
       this.impactResult = {
         callout: totalHealed > 0 ? "NANO REPAIR!" : "ARMOR FULL!",
-        calloutColor: "#34d399",
+        calloutColor: "#FCC43C",
         damage: totalHealed > 0 ? `+${totalHealed}` : "MAX",
-        dmgColor: "#4ade80",
+        dmgColor: "#426FC1",
         hitSlot: chosen,
         brokeLimb: false,
         coreOverload: false,
@@ -1295,7 +1295,7 @@ export class BattleEngine {
       // Crisp 4-corner target reticle on selected target during command selection
       if (this.phase === "choose" && d.id === this.selectedTargetId) {
         const isAlly = d.side === "player";
-        this.drawTargetReticle(ctx, x, ly - sprSize * 0.38, sprSize * 0.72, sprSize * 0.72, isAlly ? "#4ade80" : "#38bdf8");
+        this.drawTargetReticle(ctx, x, ly - sprSize * 0.38, sprSize * 0.72, sprSize * 0.72, isAlly ? "#FCC43C" : "#DA3124");
       }
     }
 
@@ -1377,36 +1377,55 @@ export class BattleEngine {
   }
 
   drawWarmCalloutBar(ctx, W, H, action) {
-    const bw = Math.min(W - 24, 540);
-    const bh = 46;
+    const bw = Math.min(W - 36, 540);
+    const bh = 44;
     const bx = Math.round((W - bw) / 2);
     const by = Math.round(H - bh - 14);
+    const sl = 12;
 
     ctx.save();
-    ctx.fillStyle = "#0b1528";
-    ctx.strokeStyle = "#eab308";
+    const pts = [
+      [bx + sl, by],
+      [bx + bw + sl, by],
+      [bx + bw, by + bh],
+      [bx, by + bh],
+    ];
+    this.tracePoly(ctx, pts);
+    ctx.fillStyle = "#000B31";
+    ctx.fill();
     ctx.lineWidth = 3;
-    ctx.fillRect(bx, by, bw, bh);
-    ctx.strokeRect(bx, by, bw, bh);
+    ctx.strokeStyle = "#FCC43C";
+    ctx.stroke();
 
-    ctx.fillStyle = "#fef08a";
-    ctx.font = `700 ${W <= 540 ? 12 : 15}px ${PIXEL_FONT}`;
+    // Left crimson electric core accent slash
+    const accentPts = [
+      [bx + sl + 3, by + 3],
+      [bx + sl + 11, by + 3],
+      [bx + 11, by + bh - 3],
+      [bx + 3, by + bh - 3],
+    ];
+    this.tracePoly(ctx, accentPts);
+    ctx.fillStyle = "#DA3124";
+    ctx.fill();
+
+    ctx.fillStyle = "#E2DBC8";
+    ctx.font = `700 ${W <= 540 ? 11 : 14}px ${PIXEL_FONT}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     const aimTag = action.aimSlot ? ` [${action.aimSlot.toUpperCase()}]` : "";
     const text = `${action.attacker.name.toUpperCase()} — ${action.partStats.moveName}${aimTag}!`;
-    ctx.fillText(text, W / 2, by + bh / 2 + 1, bw - 18);
+    ctx.fillText(text, W / 2 + 6, by + bh / 2 + 1, bw - 28);
     ctx.restore();
   }
 
   makeMetallicBlueGrad(ctx, y0, y1) {
     const g = ctx.createLinearGradient(0, y0, 0, y1);
-    g.addColorStop(0.0, "#7ab7eb");
-    g.addColorStop(0.17, "#4b86bf");
-    g.addColorStop(0.47, "#26538a");
-    g.addColorStop(0.52, "#1b3d69");
-    g.addColorStop(0.86, "#11284a");
-    g.addColorStop(1.0, "#1f4778");
+    g.addColorStop(0.0, "#426FC1");
+    g.addColorStop(0.18, "#0B3B99");
+    g.addColorStop(0.48, "#132D6B");
+    g.addColorStop(0.54, "#011347");
+    g.addColorStop(0.88, "#000B31");
+    g.addColorStop(1.0, "#011347");
     return g;
   }
 
@@ -1460,21 +1479,21 @@ export class BattleEngine {
     ctx.fillRect(minX, y1 - 2, maxX - minX, 2);
     ctx.restore();
 
-    // Crisp outer dark rim + bright silver-cyan metallic bevel
+    // Crisp outer void rim + metallic gold bevel
     this.tracePoly(ctx, pts);
     ctx.lineJoin = "miter";
-    ctx.strokeStyle = "#061121";
+    ctx.strokeStyle = "#00000D";
     ctx.lineWidth = 3.5;
     ctx.stroke();
-    ctx.strokeStyle = "#9fd4ff";
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = "#FCC43C";
+    ctx.lineWidth = 1.8;
     ctx.stroke();
 
-    // Metallic corner rivets
+    // Metallic gold corner rivets
     for (const [rx, ry] of rivets) {
-      ctx.fillStyle = "#08172b";
+      ctx.fillStyle = "#00000D";
       ctx.fillRect(Math.round(rx) - 1, Math.round(ry) - 1, 3, 3);
-      ctx.fillStyle = "#cdeaff";
+      ctx.fillStyle = "#F7B662";
       ctx.fillRect(Math.round(rx) - 1, Math.round(ry) - 1, 2, 2);
     }
     ctx.restore();
@@ -1593,13 +1612,13 @@ export class BattleEngine {
     const compact = W <= 540;
 
     ctx.save();
-    // Dark recessed steel visor backdrop behind top HUD plates
+    // Midnight-blue Neopolis visor backdrop behind top HUD plates
     const bgGrad = ctx.createLinearGradient(0, 0, 0, hudH);
-    bgGrad.addColorStop(0, "#050d1a");
-    bgGrad.addColorStop(1, "#0b1a30");
+    bgGrad.addColorStop(0, "#00000D");
+    bgGrad.addColorStop(1, "#01031A");
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, W, hudH);
-    ctx.fillStyle = "#1c4370";
+    ctx.fillStyle = "#D99B25";
     ctx.fillRect(0, hudH - 2, W, 2);
 
     // Center TIME Trapezoid dimensions (wider at top, angling symmetrically inward)
@@ -1666,21 +1685,21 @@ export class BattleEngine {
     ctx.save();
     this.tracePoly(ctx, lcdPts);
     const lcdGrad = ctx.createLinearGradient(0, lcdY0, 0, lcdY1);
-    lcdGrad.addColorStop(0, "#031016");
-    lcdGrad.addColorStop(0.55, "#061b23");
-    lcdGrad.addColorStop(1, "#030e14");
+    lcdGrad.addColorStop(0, "#00000D");
+    lcdGrad.addColorStop(0.55, "#000B31");
+    lcdGrad.addColorStop(1, "#00000D");
     ctx.fillStyle = lcdGrad;
     ctx.fill();
 
-    // Subtle LCD scanlines + faint diagonal glass reflection
+    // Subtle royal-blue LCD scanlines + faint diagonal glass reflection
     ctx.save();
     this.tracePoly(ctx, lcdPts);
     ctx.clip();
-    ctx.fillStyle = "rgba(61, 255, 136, 0.045)";
+    ctx.fillStyle = "rgba(66, 111, 193, 0.08)";
     for (let sy = lcdY0 + 1; sy < lcdY1; sy += 2) {
       ctx.fillRect(trapTopL, sy, trapTopW, 1);
     }
-    ctx.fillStyle = "rgba(180, 245, 255, 0.07)";
+    ctx.fillStyle = "rgba(252, 196, 60, 0.08)";
     ctx.beginPath();
     ctx.moveTo(lcdPts[0][0], lcdY0);
     ctx.lineTo(lcdPts[0][0] + (compact ? 26 : 44), lcdY0);
@@ -1692,22 +1711,19 @@ export class BattleEngine {
 
     // Recessed LCD bezel rim
     this.tracePoly(ctx, lcdPts);
-    ctx.strokeStyle = "#020810";
+    ctx.strokeStyle = "#00000D";
     ctx.lineWidth = 2;
     ctx.stroke();
-    ctx.strokeStyle = "rgba(72, 215, 255, 0.36)";
+    ctx.strokeStyle = "rgba(217, 155, 37, 0.55)";
     ctx.lineWidth = 1;
     ctx.stroke();
 
-    // Tiny crisp TIME micro-header
-    const litColor = this.timeLeft <= 20 ? "#ff4d6d" : this.timeLeft <= 60 ? "#ffd43b" : "#3dff88";
-    const ghostColor = this.timeLeft <= 20
-      ? "rgba(120, 32, 48, 0.28)"
-      : this.timeLeft <= 60
-      ? "rgba(115, 92, 24, 0.26)"
-      : "rgba(34, 118, 70, 0.26)";
+    // Glowing Metallic Gold (#FCC43C) 7-segment timer with #132D6B ghost segments, Red Electric Core (#DA3124) when < 30s
+    const isCritical = this.timeLeft < 30;
+    const litColor = isCritical ? "#DA3124" : "#FCC43C";
+    const ghostColor = isCritical ? "rgba(132, 35, 17, 0.42)" : "rgba(19, 45, 107, 0.42)";
 
-    ctx.fillStyle = "#6ee7b7";
+    ctx.fillStyle = isCritical ? "#DA3124" : "#F7B662";
     ctx.font = `700 ${compact ? 7 : 9}px ${PIXEL_FONT}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
@@ -1753,7 +1769,7 @@ export class BattleEngine {
     ];
     ctx.save();
     this.tracePoly(ctx, pPoly);
-    ctx.fillStyle = "#08172b";
+    ctx.fillStyle = "#00000D";
     ctx.fill();
     ctx.save();
     this.tracePoly(ctx, pPoly);
@@ -1761,7 +1777,7 @@ export class BattleEngine {
     ctx.drawImage(pImg, px + 2, py + 2, pSize - 4, pSize - 4);
     ctx.restore();
     this.tracePoly(ctx, pPoly);
-    ctx.strokeStyle = "#9fd4ff";
+    ctx.strokeStyle = "#FCC43C";
     ctx.lineWidth = 2;
     ctx.stroke();
     ctx.restore();
@@ -1786,9 +1802,9 @@ export class BattleEngine {
     const textX = alignRight ? px - textGap : px + pSize + textGap;
     ctx.textAlign = alignRight ? "right" : "left";
 
-    ctx.fillStyle = "#051022";
+    ctx.fillStyle = "#00000D";
     ctx.fillText(upperName, textX + 1, textY + 1.5, maxTextW);
-    ctx.fillStyle = "#f0f9ff";
+    ctx.fillStyle = "#E2DBC8";
     ctx.fillText(upperName, textX, textY, maxTextW);
   }
 
@@ -2334,15 +2350,15 @@ export class BattleEngine {
       const bw = Math.max(120, w - 58);
       const bh = 18;
 
-      ctx.fillStyle = "#0f172a";
+      ctx.fillStyle = "#00000D";
       ctx.fillRect(bx - 3, by - 3, bw + 6, bh + 6);
-      ctx.fillStyle = "#cbd5e1";
+      ctx.fillStyle = "#D99B25";
       ctx.fillRect(bx - 1, by - 1, bw + 2, bh + 2);
-      ctx.fillStyle = "#1e293b";
+      ctx.fillStyle = "#000B31";
       ctx.fillRect(bx + 26, by + 2, bw - 28, bh - 4);
-      ctx.fillStyle = "#f59e0b";
+      ctx.fillStyle = "#FCC43C";
       ctx.fillRect(bx + 1, by + 1, 24, bh - 2);
-      ctx.fillStyle = "#0f172a";
+      ctx.fillStyle = "#00000D";
       ctx.font = '900 11px "Courier New", monospace';
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
@@ -2350,9 +2366,20 @@ export class BattleEngine {
 
       const fillW = Math.round((bw - 30) * ratio);
       if (fillW > 0) {
-        ctx.fillStyle = ratio > 0.5 ? "#22c55e" : ratio > 0.25 ? "#facc15" : "#ef4444";
+        const hpGrad = ctx.createLinearGradient(0, by + 3, 0, by + bh - 3);
+        if (ratio > 0.5) {
+          hpGrad.addColorStop(0, "#FCC43C");
+          hpGrad.addColorStop(1, "#D99B25");
+        } else if (ratio > 0.25) {
+          hpGrad.addColorStop(0, "#F7B662");
+          hpGrad.addColorStop(1, "#A97F3A");
+        } else {
+          hpGrad.addColorStop(0, "#DA3124");
+          hpGrad.addColorStop(1, "#9B0002");
+        }
+        ctx.fillStyle = hpGrad;
         ctx.fillRect(bx + 27, by + 3, fillW, bh - 6);
-        ctx.fillStyle = "rgba(255,255,255,0.35)";
+        ctx.fillStyle = "rgba(255, 255, 255, 0.35)";
         ctx.fillRect(bx + 27, by + 3, fillW, 3);
       }
 
@@ -2361,9 +2388,9 @@ export class BattleEngine {
       ctx.textAlign = "right";
       ctx.textBaseline = "top";
       ctx.lineWidth = 4;
-      ctx.strokeStyle = "#0f172a";
+      ctx.strokeStyle = "#00000D";
       ctx.strokeText(txt, bx + bw, by + bh + 4);
-      ctx.fillStyle = droid.broken[r.slot] ? "#f87171" : "#38bdf8";
+      ctx.fillStyle = droid.broken[r.slot] ? "#DA3124" : "#E2DBC8";
       ctx.fillText(txt, bx + bw, by + bh + 4);
     });
     ctx.restore();
