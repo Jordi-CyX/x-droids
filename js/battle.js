@@ -76,6 +76,7 @@ export class BattleEngine {
     this.pendingAction = null;
     this.impactResult = null;
     this.partBreakTriggered = false;
+    this.startBannerTime = 0.85; // Crisp "CROSSBATTLE START!" flash
   }
 
   getLiving(side) {
@@ -91,6 +92,7 @@ export class BattleEngine {
 
     if (this.phase === "field") {
       this.elapsed += dt;
+      if (this.startBannerTime > 0) this.startBannerTime = Math.max(0, this.startBannerTime - dt);
       for (const d of this.droids) {
         if (d.ko) continue;
         const legMult = d.broken.lg ? 0.58 : 1.0;
@@ -119,7 +121,7 @@ export class BattleEngine {
     }
 
     if (this.phase === "callout") {
-      if (this.phaseTime >= 0.55) {
+      if (this.phaseTime >= 0.36) {
         this.phase = "wipe_in";
         this.phaseTime = 0;
       }
@@ -127,16 +129,17 @@ export class BattleEngine {
     }
 
     if (this.phase === "wipe_in") {
-      if (this.phaseTime >= 0.30) {
+      if (this.phaseTime >= 0.11) {
         this.phase = "attack_anim";
         this.phaseTime = 0;
-        this.cb.onSfx?.(this.pendingAction.partStats.style === "slash" || this.pendingAction.partStats.style === "bash" ? "slash" : "laser");
+        const st = this.pendingAction.partStats.style;
+        this.cb.onSfx?.(st === "slash" || st === "bash" ? "slash" : st === "repair" ? "heal" : "whoosh");
       }
       return;
     }
 
     if (this.phase === "attack_anim") {
-      if (this.phaseTime >= 0.72) {
+      if (this.phaseTime >= 0.48) {
         this.phase = "pan";
         this.phaseTime = 0;
       }
@@ -144,7 +147,7 @@ export class BattleEngine {
     }
 
     if (this.phase === "pan") {
-      if (this.phaseTime >= 0.44) {
+      if (this.phaseTime >= 0.30) {
         this.applyImpact();
         this.phase = "impact";
         this.phaseTime = 0;
@@ -153,7 +156,8 @@ export class BattleEngine {
     }
 
     if (this.phase === "impact") {
-      if (this.phaseTime >= 1.35) {
+      const dur = this.impactResult?.coreOverload ? 1.75 : 1.15;
+      if (this.phaseTime >= dur) {
         this.phase = "wipe_out";
         this.phaseTime = 0;
       }
@@ -161,7 +165,7 @@ export class BattleEngine {
     }
 
     if (this.phase === "wipe_out") {
-      if (this.phaseTime >= 0.30) {
+      if (this.phaseTime >= 0.11) {
         this.finishTurn();
       }
       return;
@@ -177,6 +181,7 @@ export class BattleEngine {
       this.selectedTargetId = foes[0].id;
       this.phase = "choose";
       this.phaseTime = 0;
+      this.cb.onSfx?.("reticle");
       this.cb.onShowCommand?.(droid, foes, this.selectedTargetId);
     } else {
       // AI ally or enemy picks a living part and target
@@ -203,6 +208,7 @@ export class BattleEngine {
       target = this.getLiving("enemy")[0];
     }
     if (!target) return;
+    this.cb.onSfx?.("reticle");
     this.cb.onHideCommand?.();
     this.commitAction(this.activeAttacker, slot, target);
   }
@@ -213,6 +219,7 @@ export class BattleEngine {
     if (foes.length <= 1) return;
     const idx = Math.max(0, foes.findIndex((f) => f.id === this.selectedTargetId));
     this.selectedTargetId = foes[(idx + dir + foes.length) % foes.length].id;
+    this.cb.onSfx?.("reticle");
     this.cb.onTargetChanged?.(this.selectedTargetId);
   }
 
@@ -277,18 +284,28 @@ export class BattleEngine {
     let dmg = Math.round(partStats.power * (isCrit ? 1.55 : isDefend ? 0.68 : 1.08) + (Math.random() * 5 - 2));
     dmg = Math.max(10, dmg);
 
+    const prevHpMap = { ...target.hp };
     const prevHp = target.hp[hitSlot];
     target.hp[hitSlot] = Math.max(0, prevHp - dmg);
     const brokeLimb = prevHp > 0 && target.hp[hitSlot] === 0;
+    let coreOverload = false;
     if (brokeLimb) {
       target.broken[hitSlot] = true;
       this.partBreakTriggered = true;
       if (hitSlot === "hd") {
+        // CORE OVERLOAD! Chain-reaction KO drains all remaining parts to 0!
+        coreOverload = true;
         target.ko = true;
+        for (const s of ["hd", "ra", "la", "lg"]) {
+          target.hp[s] = 0;
+          target.broken[s] = true;
+        }
       }
     }
 
-    const callout = isCrit
+    const callout = coreOverload
+      ? "CORE OVERLOAD!"
+      : isCrit
       ? "CRITICAL HIT!"
       : isDefend
       ? (hitSlot === "la" ? "LEFT DEFENSE" : "GUARDED!")
@@ -296,16 +313,24 @@ export class BattleEngine {
 
     this.impactResult = {
       callout,
-      calloutColor: isCrit ? "#facc15" : isDefend ? "#93c5fd" : "#fb923c",
+      calloutColor: coreOverload ? "#facc15" : isCrit ? "#facc15" : isDefend ? "#93c5fd" : "#fb923c",
       damage: `-${dmg}`,
-      dmgColor: isCrit ? "#f472b6" : "#fde047",
+      dmgColor: coreOverload ? "#fb923c" : isCrit ? "#f472b6" : "#fde047",
       hitSlot,
       brokeLimb,
+      coreOverload,
+      prevHpMap,
       evaded: false,
       isRepair: false,
     };
 
-    this.cb.onSfx?.(brokeLimb ? "explosion" : isCrit ? "crit" : "hit");
+    if (coreOverload) {
+      this.cb.onSfx?.("coreOverload");
+      this.cb.onHpDrain?.(760);
+    } else {
+      this.cb.onSfx?.(brokeLimb ? "partBreak" : isCrit ? "crit" : "crunch");
+      this.cb.onHpDrain?.(420);
+    }
   }
 
   finishTurn() {
@@ -347,7 +372,7 @@ export class BattleEngine {
     ) {
       this.renderRunningField(ctx, W, H);
       if (this.phase === "wipe_in") {
-        this.renderSlitWipe(ctx, W, H, Math.min(1, this.phaseTime / 0.30));
+        this.renderSlitWipe(ctx, W, H, Math.min(1, this.phaseTime / 0.11));
       }
       return;
     }
@@ -355,7 +380,7 @@ export class BattleEngine {
     // 100% UI-FREE CUTOVER STAGE (attack_anim, pan, impact, wipe_out)
     this.renderCutoverStage(ctx, W, H);
     if (this.phase === "wipe_out") {
-      this.renderSlitWipe(ctx, W, H, Math.min(1, this.phaseTime / 0.30));
+      this.renderSlitWipe(ctx, W, H, Math.min(1, this.phaseTime / 0.11));
     }
   }
 
@@ -423,6 +448,26 @@ export class BattleEngine {
 
     // Top-center tiny green GBA TIME clock (ONLY HUD element on field besides side portrait badges)
     this.drawFieldTopHud(ctx, W, H);
+    if (this.startBannerTime > 0) {
+      const bt = this.startBannerTime / 0.85;
+      const alpha = bt > 0.25 ? 1 : bt / 0.25;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
+      ctx.fillRect(0, H * 0.40, W, H * 0.18);
+      ctx.fillStyle = "#facc15";
+      ctx.fillRect(0, H * 0.40, W, 4);
+      ctx.fillRect(0, H * 0.58 - 4, W, 4);
+      ctx.font = `900 ${Math.round(H * 0.082)}px "Impact", "Arial Black", "Courier New", monospace`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.lineWidth = 7;
+      ctx.strokeStyle = "#0f172a";
+      ctx.strokeText("CROSSBATTLE START!", W * 0.5, H * 0.49);
+      ctx.fillStyle = "#fef08a";
+      ctx.fillText("CROSSBATTLE START!", W * 0.5, H * 0.49);
+      ctx.restore();
+    }
 
     // Single warm-yellow move callout bar during callout phase
     if (this.phase === "callout" && this.pendingAction) {
@@ -552,7 +597,7 @@ export class BattleEngine {
     // Camera pan across wide sunlit meadow
     let panFrac = fromLeft ? 0.0 : 1.0;
     if (this.phase === "pan") {
-      const t = Math.min(1, this.phaseTime / 0.44);
+      const t = Math.min(1, this.phaseTime / 0.30);
       panFrac = fromLeft ? t : 1 - t;
     } else if (this.phase === "impact" || this.phase === "wipe_out") {
       panFrac = fromLeft ? 1.0 : 0.0;
@@ -567,7 +612,7 @@ export class BattleEngine {
     const groundY = Math.round(H * 0.84);
 
     if (this.phase === "attack_anim") {
-      const t = Math.min(1, this.phaseTime / 0.72);
+      const t = Math.min(1, this.phaseTime / 0.48);
       const comp = getCompositeDroidCanvas(this.assets, attacker.parts, attacker.broken);
       const isMelee = partStats.style === "slash" || partStats.style === "bash";
       const isRepair = partStats.style === "repair";
@@ -629,7 +674,7 @@ export class BattleEngine {
 
     if (this.phase === "pan") {
       // Wide empty-meadow camera pan tracking projectiles or rushing striker!
-      const t = Math.min(1, this.phaseTime / 0.44);
+      const t = Math.min(1, this.phaseTime / 0.30);
       const isMelee = partStats.style === "slash" || partStats.style === "bash";
       const py = H * 0.52;
       if (isMelee) {
@@ -645,15 +690,20 @@ export class BattleEngine {
     }
 
     // IMPACT PHASE (100% UI-free meadow + Defender + Callout + Damage + 4 Boxless Floating Green Tube HP Bars!)
-    const t = Math.min(1, this.phaseTime / 1.35);
     const res = this.impactResult;
-    const defOnRight = fromLeft; // If player attacked from left, defender is on right half!
+    const impactDur = res.coreOverload ? 1.75 : 1.15;
+    const t = Math.min(1, this.phaseTime / impactDur);
+    const defOnRight = fromLeft;
     let dx = defOnRight ? W * 0.73 : W * 0.27;
     let dy = groundY - spriteSize * 0.92;
 
-    // Recoil shake on hit
-    if (!res.evaded && !res.isRepair && t < 0.35) {
-      const shake = Math.sin(t * 55) * 10 * (1 - t / 0.35);
+    // Recoil / Core Overload chain shake
+    if (res.coreOverload && t < 0.78) {
+      const shake = Math.sin(t * 95) * 14 * (1 - t / 0.78);
+      dx += shake;
+      dy += Math.cos(t * 78) * 6 * (1 - t / 0.78);
+    } else if (!res.evaded && !res.isRepair && t < 0.35) {
+      const shake = Math.sin(t * 58) * 10 * (1 - t / 0.35);
       dx += shake + (defOnRight ? 10 : -10);
     } else if (res.evaded && t < 0.5) {
       dx += (defOnRight ? 36 : -36) * Math.sin((t / 0.5) * Math.PI);
@@ -662,36 +712,75 @@ export class BattleEngine {
     ctx.drawImage(this.assets.edges.shadow_ellipse, dx - spriteSize * 0.32, groundY - 12, spriteSize * 0.64, 24);
     const defComp = getCompositeDroidCanvas(this.assets, target.parts, target.broken);
 
-    // Hit flash on defender
+    // Hit flash on defender (or rapid orange-red flicker on Core Overload!)
     ctx.save();
-    if (!res.evaded && !res.isRepair && t < 0.18 && Math.floor(t * 30) % 2 === 0) {
+    if (res.coreOverload && t < 0.78 && Math.floor(t * 24) % 2 === 0) {
+      ctx.filter = "brightness(2.1) saturate(2.8) hue-rotate(-22deg)";
+    } else if (!res.evaded && !res.isRepair && t < 0.18 && Math.floor(t * 30) % 2 === 0) {
       ctx.filter = res.brokeLimb ? "brightness(1.8) saturate(2.5) hue-rotate(-30deg)" : "brightness(2.2)";
+    }
+    if (res.coreOverload && t > 0.72) {
+      ctx.globalAlpha = Math.max(0.25, 1 - (t - 0.72) / 0.28);
     }
     this.drawFlippedSprite(ctx, defComp, dx - spriteSize / 2, dy, spriteSize, spriteSize, defOnRight);
     ctx.restore();
 
-    // Uninterrupted Part-Break Comic Pixel Explosion + Expanding White Smoke Ring!
-    if (res.brokeLimb && t < 0.65) {
+    // CORE OVERLOAD! Rapid 5-explosion chain-reaction over defeated droid!
+    if (res.coreOverload) {
+      const blasts = [
+        { delay: 0.00, ox: 0.00, oy: 0.22, r: 0.42 },
+        { delay: 0.11, ox: -0.22, oy: 0.44, r: 0.38 },
+        { delay: 0.22, ox: 0.24, oy: 0.38, r: 0.40 },
+        { delay: 0.34, ox: -0.10, oy: 0.64, r: 0.44 },
+        { delay: 0.46, ox: 0.02, oy: 0.40, r: 0.62 },
+      ];
+      for (const b of blasts) {
+        const bt = (t - b.delay) / 0.42;
+        if (bt > 0 && bt < 1) {
+          this.drawPartBreakExplosion(ctx, dx + b.ox * spriteSize, dy + b.oy * spriteSize, bt, spriteSize * b.r);
+        }
+      }
+    } else if (res.brokeLimb && t < 0.65) {
       const et = t / 0.65;
       this.drawPartBreakExplosion(ctx, dx, dy + spriteSize * 0.42, et, spriteSize * 0.46);
     } else if (!res.evaded && !res.isRepair && t < 0.32) {
       this.drawImpactSpark(ctx, dx + (defOnRight ? -spriteSize * 0.18 : spriteSize * 0.18), dy + spriteSize * 0.42, t / 0.32);
     }
 
-    // Crisp Callout Banner ("CRITICAL HIT!" / "LEFT DEFENSE" / "EVADE!")
+    // Crisp Callout Banner ("CORE OVERLOAD!" across screen, or "CRITICAL HIT!" / "DIRECT HIT!")
     ctx.save();
-    ctx.font = `900 ${Math.round(H * 0.068)}px "Courier New", monospace`;
-    ctx.textAlign = "center";
-    ctx.lineWidth = 6;
-    ctx.strokeStyle = "#0f172a";
-    ctx.strokeText(res.callout, dx, dy - 10);
-    ctx.fillStyle = res.calloutColor;
-    ctx.fillText(res.callout, dx, dy - 10);
+    if (res.coreOverload) {
+      const pulse = 1 + Math.sin(t * 28) * 0.04;
+      ctx.translate(W * 0.5, H * 0.14);
+      ctx.scale(pulse, pulse);
+      ctx.font = `900 ${Math.round(H * 0.095)}px "Impact", "Arial Black", "Courier New", monospace`;
+      ctx.textAlign = "center";
+      ctx.lineWidth = 10;
+      ctx.strokeStyle = "#0f172a";
+      ctx.strokeText("CORE OVERLOAD!", 0, 0);
+      const grad = ctx.createLinearGradient(0, -34, 0, 14);
+      grad.addColorStop(0, "#fef08a");
+      grad.addColorStop(0.55, "#facc15");
+      grad.addColorStop(1, "#f97316");
+      ctx.fillStyle = grad;
+      ctx.fillText("CORE OVERLOAD!", 0, 0);
+    } else {
+      ctx.font = `900 ${Math.round(H * 0.068)}px "Courier New", monospace`;
+      ctx.textAlign = "center";
+      ctx.lineWidth = 6;
+      ctx.strokeStyle = "#0f172a";
+      ctx.strokeText(res.callout, dx, dy - 10);
+      ctx.fillStyle = res.calloutColor;
+      ctx.fillText(res.callout, dx, dy - 10);
+    }
+    ctx.restore();
 
     // Limb-anchored damage number (-45)
+    ctx.save();
     const popY = dy + spriteSize * 0.48 - Math.min(1, t * 3) * 18;
     const dmgX = dx + (defOnRight ? -spriteSize * 0.18 : spriteSize * 0.18);
     ctx.font = `900 ${Math.round(H * 0.088)}px "Courier New", monospace`;
+    ctx.textAlign = "center";
     ctx.lineWidth = 7;
     ctx.strokeStyle = "#0f172a";
     ctx.strokeText(res.damage, dmgX, popY);
@@ -699,12 +788,22 @@ export class BattleEngine {
     ctx.fillText(res.damage, dmgX, popY);
     ctx.restore();
 
+    // Compute smoothly draining HP values synced to the iconic HP-drain zip SFX!
+    const drainDur = res.coreOverload ? 0.76 : 0.42;
+    const drainT = Math.min(1, this.phaseTime / drainDur);
+    const displayHp = {};
+    for (const s of ["hd", "ra", "la", "lg"]) {
+      const fromVal = res.prevHpMap ? res.prevHpMap[s] : target.hp[s];
+      const toVal = target.hp[s];
+      displayHp[s] = Math.round(fromVal + (toVal - fromVal) * drainT);
+    }
+
     // 4 Boxless Floating Metallic-Capped Green Tube HP Bars on the OPPOSITE empty half of the meadow!
     const barsX = defOnRight ? W * 0.06 : W * 0.56;
-    this.drawFloatingPartBars(ctx, barsX, H * 0.14, W * 0.38, H * 0.68, target, res.hitSlot);
+    this.drawFloatingPartBars(ctx, barsX, H * 0.18, W * 0.38, H * 0.66, target, res.hitSlot, displayHp);
   }
 
-  drawFloatingPartBars(ctx, x, y, w, h, droid, highlightSlot) {
+  drawFloatingPartBars(ctx, x, y, w, h, droid, highlightSlot, displayHp = null) {
     const rows = [
       { slot: "hd", label: "HD" },
       { slot: "ra", label: "RA" },
@@ -715,7 +814,7 @@ export class BattleEngine {
     ctx.save();
     rows.forEach((r, idx) => {
       const ry = y + idx * rowH;
-      const cur = droid.hp[r.slot];
+      const cur = displayHp ? displayHp[r.slot] : droid.hp[r.slot];
       const max = droid.maxHp[r.slot];
       const ratio = max > 0 ? cur / max : 0;
       const isHit = r.slot === highlightSlot;

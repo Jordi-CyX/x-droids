@@ -1,4 +1,4 @@
-// X Droids Alpha 1.1 — Main Controller, Story Flow, Cutscene, Droid Bay & Save System
+// X Droids Alpha 1.1 — Main Controller, Story Flow, Cutscene, Droid Deck, Overworld BGM & Save System
 import { loadAllAssets, getCompositeDroidCanvas } from "./assets.js";
 import {
   ARCHETYPES,
@@ -10,6 +10,7 @@ import {
 } from "./data.js";
 import { OverworldEngine } from "./overworld.js";
 import { BattleEngine } from "./battle.js";
+import { IntroCutsceneEngine } from "./intro.js";
 
 const SAVE_KEY = "xdroids_alpha11_save";
 
@@ -21,10 +22,11 @@ const ui = {
   title: document.getElementById("title-screen"),
   btnNew: document.getElementById("btn-new-game"),
   btnCont: document.getElementById("btn-continue"),
+  btnWatchIntro: document.getElementById("btn-watch-intro"),
   hud: document.getElementById("overworld-hud"),
   hudZone: document.getElementById("hud-zone"),
   hudObj: document.getElementById("hud-objective"),
-  btnBay: document.getElementById("btn-open-bay"),
+  btnDeck: document.getElementById("btn-open-deck"),
   btnMute: document.getElementById("btn-mute"),
   btnSkip: document.getElementById("btn-skip-cutscene"),
   dlgBox: document.getElementById("dialogue-box"),
@@ -51,20 +53,20 @@ const ui = {
   colosseumModal: document.getElementById("colosseum-modal"),
   colosseumRounds: document.getElementById("colosseum-rounds"),
   btnCloseColosseum: document.getElementById("btn-close-colosseum"),
-  touchControls: document.getElementById("touch-controls"),
-  touchA: document.getElementById("touch-a"),
-  touchBay: document.getElementById("touch-bay"),
 };
 
 let assets = null;
 let overworld = null;
 let battle = null;
-let mode = "loading"; // "loading" | "title" | "cutscene" | "overworld" | "battle"
+let introEngine = null;
+let introReturnTo = "title"; // "title" | "story"
+let mode = "loading"; // "loading" | "hype_intro" | "title" | "cutscene" | "overworld" | "battle"
 let cutsceneIndex = 0;
 let cutsceneTime = 0;
 let dialogueQueue = [];
 let onDialogueComplete = null;
 let activeBattleMeta = null;
+let desiredTrack = "town";
 
 const input = { up: false, down: false, left: false, right: false };
 
@@ -73,6 +75,7 @@ function defaultState() {
     scene: "bedroom",
     mayaCommRead: false,
     starterId: null,
+    hasDeck: false,
     droidParts: { hd: "crosser", la: "crosser", ra: "crosser", lg: "crosser" },
     inventory: { hd: [], la: [], ra: [], lg: [] },
     rivalDefeated: false,
@@ -92,25 +95,41 @@ function loadSavedState() {
   try {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return null;
-    return { ...defaultState(), ...JSON.parse(raw) };
+    const parsed = { ...defaultState(), ...JSON.parse(raw) };
+    if (parsed.starterId && parsed.hasDeck === undefined) parsed.hasDeck = true;
+    return parsed;
   } catch {
     return null;
   }
 }
 
-function audioPlay(track) {
+function unlockAudioNow() {
   try {
-    if (window.AudioEngine) {
-      window.AudioEngine.unlock?.();
-      window.AudioEngine.playTrack?.(track);
+    const a = window.XD_AUDIO;
+    if (!a) return;
+    a.unlock();
+    if (desiredTrack && !a.muted) {
+      a.startMusic(desiredTrack);
+    }
+  } catch {}
+}
+
+function audioPlay(track, restart = false) {
+  desiredTrack = track;
+  try {
+    const a = window.XD_AUDIO;
+    if (a) {
+      a.unlock();
+      a.startMusic(track, restart);
     }
   } catch {}
 }
 
 function audioSfx(name) {
   try {
-    if (window.AudioEngine && typeof window.AudioEngine.playSfx === "function") {
-      window.AudioEngine.playSfx(name);
+    const a = window.XD_AUDIO;
+    if (a && typeof a.playSfx === "function") {
+      a.playSfx(name);
     }
   } catch {}
 }
@@ -119,13 +138,6 @@ function resizeCanvas() {
   const rect = canvas.parentElement.getBoundingClientRect();
   canvas.width = Math.max(320, Math.round(rect.width));
   canvas.height = Math.max(240, Math.round(rect.height));
-  updateTouchVisibility();
-}
-
-function updateTouchVisibility() {
-  const narrowOrTouch = window.innerWidth <= 820 || ("ontouchstart" in window && window.innerWidth <= 1024);
-  const showTouch = narrowOrTouch && mode === "overworld" && !isModalOpen() && dialogueQueue.length === 0;
-  ui.touchControls.classList.toggle("hidden", !showTouch);
 }
 
 function isModalOpen() {
@@ -154,11 +166,11 @@ function updateHud() {
   if (state.mayaCommRead && !state.starterId) obj = "Visit Maya in her LAB (West Starter Town)";
   else if (state.starterId && !state.rivalDefeated) obj = "Meet Rival Kai on Droid Plaza for your 1st Battle!";
   else if (state.rivalDefeated && state.colosseumCleared < 3) obj = `Enter the Colosseum Archway (Round ${state.colosseumCleared + 1}/3)`;
-  else if (state.colosseumCleared >= 3) obj = "Colosseum Champion! Customize in Droid Bay or Rematch!";
+  else if (state.colosseumCleared >= 3) obj = "Colosseum Champion! Customize in your Droid Deck or Rematch!";
 
   ui.hudObj.textContent = obj;
-  ui.btnBay.classList.toggle("hidden", !state.starterId);
-  updateTouchVisibility();
+  // DECK button ONLY appears after Maya hands you your Droid Deck!
+  ui.btnDeck.classList.toggle("hidden", !state.hasDeck);
 }
 
 // ============================================================
@@ -168,7 +180,6 @@ function showDialogue(lines, onDone = null) {
   dialogueQueue = [...lines];
   onDialogueComplete = onDone;
   renderNextDialogue();
-  updateTouchVisibility();
 }
 
 function renderNextDialogue() {
@@ -176,7 +187,6 @@ function renderNextDialogue() {
     ui.dlgBox.classList.add("hidden");
     const cb = onDialogueComplete;
     onDialogueComplete = null;
-    updateTouchVisibility();
     if (cb) cb();
     return;
   }
@@ -202,7 +212,41 @@ function advanceDialogue() {
 }
 
 // ============================================================
-// INTRO CUTSCENE
+// HYPE OPENING CUTSCENE (2000s Anime-Arcade Attract + Roster Montage)
+// ============================================================
+function startHypeIntro(returnTo = "title") {
+  introReturnTo = returnTo;
+  mode = "hype_intro";
+  ui.title.classList.remove("visible", "flash-reveal");
+  ui.hud.classList.add("hidden");
+  ui.dlgBox.classList.add("hidden");
+  ui.btnSkip.classList.remove("hidden");
+  if (!introEngine) {
+    introEngine = new IntroCutsceneEngine(assets, {
+      onSfx: (s) => audioSfx(s),
+      onHpDrain: (ms) => { try { window.XD_AUDIO?.playHpDrainSfx(ms); } catch {} },
+      onComplete: () => finishHypeIntro(),
+    });
+  } else {
+    introEngine.reset();
+  }
+  audioPlay("intro_hype", true);
+}
+
+function finishHypeIntro() {
+  if (mode !== "hype_intro") return;
+  ui.btnSkip.classList.add("hidden");
+  if (introReturnTo === "story") {
+    startIntroCutscene();
+  } else {
+    mode = "title";
+    ui.title.classList.add("visible", "flash-reveal");
+    audioPlay("town");
+  }
+}
+
+// ============================================================
+// STORY INTRO BEATS (2-beat concise setup before Bedroom)
 // ============================================================
 function startIntroCutscene() {
   mode = "cutscene";
@@ -243,7 +287,6 @@ function finishIntroCutscene() {
   ui.btnSkip.classList.add("hidden");
   ui.dlgBox.classList.add("hidden");
   enterOverworld("bedroom");
-  // Trigger Maya's incoming comm-message in your bedroom!
   setTimeout(() => {
     if (mode === "overworld" && overworld.scene === "bedroom" && !state.mayaCommRead) {
       triggerMayaBedroomComm();
@@ -307,11 +350,11 @@ function openStarterPicker(highlightId = "crosser") {
     ui.starterGrid.appendChild(card);
   }
   ui.starterModal.classList.add("visible");
-  updateTouchVisibility();
 }
 
 function chooseStarter(id) {
   state.starterId = id;
+  state.hasDeck = true;
   state.droidParts = { hd: id, la: id, ra: id, lg: id };
   for (const slot of ["hd", "la", "ra", "lg"]) {
     if (!state.inventory[slot].includes(id)) state.inventory[slot].push(id);
@@ -319,12 +362,18 @@ function chooseStarter(id) {
   saveState();
   ui.starterModal.classList.remove("visible");
   updateHud();
+  audioSfx("loot");
   const a = ARCHETYPES[id];
   showDialogue([
     {
       speaker: "MAYA",
       portrait: "maya",
       text: `Awesome choice! ${a.name} is now linked to your AI Core and will walk right beside you!`,
+    },
+    {
+      speaker: "MAYA",
+      portrait: "maya",
+      text: "Here's your Droid Deck too—tap DECK anytime to inspect your squad or swap X Droid parts!",
     },
     {
       speaker: "MAYA",
@@ -349,11 +398,11 @@ function triggerRivalChallenge() {
   const rivalName = ARCHETYPES[rivalArch].name;
   const lines = state.rivalDefeated
     ? [
-        { speaker: "KAI", portrait: "spiky", text: `Ready for a rematch? My ${rivalName} won't go down easy this time!` },
+        { speaker: "KAI", portrait: "spiky", text: `Ready for a CrossBattle rematch? My ${rivalName} won't go down easy this time!` },
       ]
     : [
         { speaker: "KAI", portrait: "spiky", text: "Hold it! So Maya finally gave you your first X Droid, huh?" },
-        { speaker: "KAI", portrait: "spiky", text: `I'm not letting you into the Colosseum without a real test! Let's battle — go, ${rivalName}!` },
+        { speaker: "KAI", portrait: "spiky", text: `I'm not letting you into the Colosseum without a real test! CrossBattle time — go, ${rivalName}!` },
       ];
 
   showDialogue(lines, () => {
@@ -420,20 +469,18 @@ function openColosseumModal() {
     ui.colosseumRounds.appendChild(card);
   }
   ui.colosseumModal.classList.add("visible");
-  updateTouchVisibility();
 }
 
 // ============================================================
-// MODULAR DROID BAY
+// DROID DECK (Modular Part Swapper)
 // ============================================================
-function openDroidBay() {
-  if (!state.starterId) return;
-  renderDroidBay();
+function openDroidDeck() {
+  if (!state.hasDeck) return;
+  renderDroidDeck();
   ui.bayModal.classList.add("visible");
-  updateTouchVisibility();
 }
 
-function renderDroidBay() {
+function renderDroidDeck() {
   const pCtx = ui.bayPreview.getContext("2d");
   pCtx.imageSmoothingEnabled = false;
   pCtx.clearRect(0, 0, 128, 128);
@@ -475,8 +522,8 @@ function renderDroidBay() {
       btn.addEventListener("click", () => {
         state.droidParts[slot] = archId;
         saveState();
-        audioSfx("click");
-        renderDroidBay();
+        audioSfx("snap");
+        renderDroidDeck();
       });
       pills.appendChild(btn);
     }
@@ -490,10 +537,10 @@ function renderDroidBay() {
 function startBattle(meta) {
   mode = "battle";
   activeBattleMeta = meta;
+  ui.title.classList.remove("visible");
   ui.hud.classList.add("hidden");
-  ui.touchControls.classList.add("hidden");
   ui.battleCmd.classList.add("hidden");
-  audioPlay(meta.roundDef?.round === 3 ? "boss" : "battle");
+  audioPlay("crossbattle", true);
 
   battle = new BattleEngine(
     assets,
@@ -544,7 +591,8 @@ function handleBattleEnd(won) {
   ui.resultLoot.innerHTML = "";
 
   if (won) {
-    ui.resultTitle.textContent = "VICTORY!";
+    audioSfx("victory");
+    ui.resultTitle.textContent = "CROSSBATTLE VICTORY!";
     const lootList = [];
     const pool = activeBattleMeta.lootPool || ["zeta"];
     const slots = ["hd", "la", "ra", "lg"];
@@ -575,8 +623,9 @@ function handleBattleEnd(won) {
     }
     saveState();
   } else {
+    audioSfx("defeat");
     ui.resultTitle.textContent = "DEFEAT — REGROUP!";
-    ui.resultSub.textContent = "Your X Droid was repaired automatically. Swap parts in your Droid Bay and try again!";
+    ui.resultSub.textContent = "Your X Droid was repaired automatically. Swap parts in your Droid Deck and try again!";
   }
 
   ui.resultModal.classList.add("visible");
@@ -590,7 +639,10 @@ function loop(ts) {
   const dt = Math.min(0.05, (ts - lastTs) / 1000 || 0.016);
   lastTs = ts;
 
-  if (mode === "cutscene") {
+  if (mode === "hype_intro" && introEngine) {
+    introEngine.update(dt);
+    introEngine.render(ctx, canvas.width, canvas.height);
+  } else if (mode === "cutscene") {
     cutsceneTime += dt;
     renderCutscene(ctx, canvas.width, canvas.height);
   } else if (mode === "overworld") {
@@ -614,13 +666,11 @@ function renderCutscene(ctx, W, H) {
   const bg = assets.backgrounds.battle_meadow;
   ctx.drawImage(bg, 0, 0, W, H);
 
-  // Subtle warm sky vignette
   ctx.fillStyle = "rgba(15, 23, 42, 0.24)";
   ctx.fillRect(0, 0, W, H);
 
   const beat = INTRO_CUTSCENE_BEATS[cutsceneIndex] || INTRO_CUTSCENE_BEATS[0];
 
-  // Top cinematic GBA title banner
   ctx.save();
   const bw = Math.min(W - 40, 560);
   const bx = (W - bw) / 2;
@@ -636,7 +686,6 @@ function renderCutscene(ctx, W, H) {
   ctx.fillText(beat.title, W / 2, 44);
   ctx.restore();
 
-  // Showcase real 32-bit GBA PNG X Droids floating cleanly in the sunlit meadow
   const ids = beat.showcase || ["crosser", "zeta", "grave"];
   const sprSize = Math.round(Math.min(W * 0.24, H * 0.38));
   const spacing = sprSize * 1.15;
@@ -658,6 +707,38 @@ function renderCutscene(ctx, W, H) {
 function bindEvents() {
   window.addEventListener("resize", resizeCanvas);
 
+  // iPhone Safari & desktop first-interaction audio unlock
+  const firstUnlock = () => {
+    unlockAudioNow();
+  };
+  window.addEventListener("pointerdown", firstUnlock, { passive: true });
+  window.addEventListener("touchstart", firstUnlock, { passive: true });
+  window.addEventListener("keydown", firstUnlock, { passive: true });
+
+  // Tap / Click-to-Walk on canvas (plus tap-anywhere to advance dialogue or cutscene)
+  canvas.addEventListener("pointerdown", (e) => {
+    unlockAudioNow();
+    if (mode === "hype_intro") {
+      finishHypeIntro();
+      return;
+    }
+    if (mode === "cutscene") {
+      advanceCutscene();
+      return;
+    }
+    if (dialogueQueue.length > 0) {
+      advanceDialogue();
+      return;
+    }
+    if (mode === "overworld" && !isModalOpen()) {
+      const rect = canvas.getBoundingClientRect();
+      const sx = ((e.clientX - rect.left) / rect.width) * canvas.width;
+      const sy = ((e.clientY - rect.top) / rect.height) * canvas.height;
+      const moved = overworld.handleTap(sx, sy, state);
+      if (moved) audioSfx("step");
+    }
+  });
+
   window.addEventListener("keydown", (e) => {
     const k = e.key.toLowerCase();
     if (k === "arrowup" || k === "w") input.up = true;
@@ -665,8 +746,16 @@ function bindEvents() {
     if (k === "arrowleft" || k === "a") input.left = true;
     if (k === "arrowright" || k === "d") input.right = true;
 
+    if (k === "escape" && mode === "hype_intro") {
+      e.preventDefault();
+      finishHypeIntro();
+      return;
+    }
     if (k === " " || k === "enter" || k === "e") {
-      if (mode === "cutscene") {
+      if (mode === "hype_intro") {
+        e.preventDefault();
+        finishHypeIntro();
+      } else if (mode === "cutscene") {
         e.preventDefault();
         advanceCutscene();
       } else if (dialogueQueue.length > 0) {
@@ -678,13 +767,12 @@ function bindEvents() {
       }
     }
 
-    if (k === "m" && mode === "overworld" && state.starterId && dialogueQueue.length === 0) {
+    if (k === "m" && mode === "overworld" && state.hasDeck && dialogueQueue.length === 0) {
       if (ui.bayModal.classList.contains("visible")) {
         ui.bayModal.classList.remove("visible");
       } else if (!isModalOpen()) {
-        openDroidBay();
+        openDroidDeck();
       }
-      updateTouchVisibility();
     }
 
     if (mode === "battle" && battle && battle.phase === "choose") {
@@ -707,19 +795,31 @@ function bindEvents() {
   });
 
   ui.dlgBox.addEventListener("click", () => {
+    unlockAudioNow();
     if (mode === "cutscene") advanceCutscene();
     else advanceDialogue();
   });
 
-  ui.btnSkip.addEventListener("click", () => finishIntroCutscene());
+  ui.btnSkip.addEventListener("click", () => {
+    unlockAudioNow();
+    if (mode === "hype_intro") finishHypeIntro();
+    else finishIntroCutscene();
+  });
 
   ui.btnNew.addEventListener("click", () => {
+    unlockAudioNow();
     state = defaultState();
     saveState();
-    startIntroCutscene();
+    startHypeIntro("story");
+  });
+
+  ui.btnWatchIntro?.addEventListener("click", () => {
+    unlockAudioNow();
+    startHypeIntro("title");
   });
 
   ui.btnCont.addEventListener("click", () => {
+    unlockAudioNow();
     const saved = loadSavedState();
     if (saved) state = saved;
     enterOverworld(state.scene || "town");
@@ -727,18 +827,18 @@ function bindEvents() {
 
   ui.btnCloseStarter.addEventListener("click", () => {
     ui.starterModal.classList.remove("visible");
-    updateTouchVisibility();
   });
 
-  ui.btnBay.addEventListener("click", () => openDroidBay());
+  ui.btnDeck.addEventListener("click", () => {
+    audioSfx("click");
+    openDroidDeck();
+  });
   ui.btnCloseBay.addEventListener("click", () => {
     ui.bayModal.classList.remove("visible");
-    updateTouchVisibility();
   });
 
   ui.btnCloseColosseum.addEventListener("click", () => {
     ui.colosseumModal.classList.remove("visible");
-    updateTouchVisibility();
   });
 
   ui.btnCycleTarget.addEventListener("click", () => battle?.cycleTarget(1));
@@ -746,32 +846,21 @@ function bindEvents() {
   ui.btnResultContinue.addEventListener("click", () => {
     ui.resultModal.classList.remove("visible");
     const targetScene = activeBattleMeta?.type === "colosseum" ? "colosseum" : "town";
-    enterOverworld(targetScene, targetScene === "town" ? { x: 11.5 * 16, y: 8.5 * 16, dir: "down" } : null);
+    enterOverworld(targetScene, targetScene === "town" ? { x: 11.5 * 16, y: 8.5 * 16, dir: "s" } : null);
   });
 
   ui.btnMute.addEventListener("click", () => {
     try {
-      if (window.AudioEngine && typeof window.AudioEngine.toggleMute === "function") {
-        const muted = window.AudioEngine.toggleMute();
-        ui.btnMute.textContent = muted ? "SFX OFF" : "SFX ON";
+      const a = window.XD_AUDIO;
+      if (a) {
+        a.unlock();
+        const nextMuted = !a.muted;
+        a.setMuted(nextMuted);
+        if (!nextMuted && desiredTrack) a.startMusic(desiredTrack);
+        ui.btnMute.textContent = nextMuted ? "AUDIO OFF" : "AUDIO ON";
       }
     } catch {}
   });
-
-  // Mobile touch D-pad
-  document.querySelectorAll(".dpad-btn").forEach((btn) => {
-    const dir = btn.dataset.dir;
-    const set = (v) => { input[dir] = v; };
-    btn.addEventListener("pointerdown", (e) => { e.preventDefault(); set(true); });
-    btn.addEventListener("pointerup", () => set(false));
-    btn.addEventListener("pointercancel", () => set(false));
-    btn.addEventListener("pointerleave", () => set(false));
-  });
-  ui.touchA.addEventListener("click", () => {
-    if (dialogueQueue.length > 0) advanceDialogue();
-    else if (mode === "overworld") overworld.interact(state);
-  });
-  ui.touchBay.addEventListener("click", () => openDroidBay());
 }
 
 // ============================================================
@@ -784,7 +873,7 @@ async function init() {
 
   overworld = new OverworldEngine(assets, {
     onTransition: (sceneId, sp) => {
-      audioSfx("click");
+      audioSfx("door");
       enterOverworld(sceneId, sp);
     },
     onDialogue: (lines, cb) => showDialogue(lines, cb),
@@ -806,7 +895,7 @@ async function init() {
           {
             speaker: "MAYA",
             portrait: "maya",
-            text: "Your X Droid is running at peak efficiency! Remember, you can press M anytime to swap new modular parts in your Droid Bay.",
+            text: "Your X Droid is running at peak efficiency! Tap DECK anytime to swap new modular parts you win in battle.",
           },
         ]);
       }
@@ -822,13 +911,17 @@ async function init() {
     getState: () => state,
     getBattle: () => battle,
     getOverworld: () => overworld,
+    getIntro: () => introEngine,
+    startHypeIntro,
+    seekHypeIntro: (t) => { if (introEngine) { introEngine.seek(t); introEngine.render(ctx, canvas.width, canvas.height); } },
+    finishHypeIntro,
     startIntroCutscene,
     finishIntroCutscene,
     enterOverworld,
     openStarterPicker,
     chooseStarter,
     triggerRivalChallenge,
-    openDroidBay,
+    openDroidDeck,
     openColosseumModal,
   };
 

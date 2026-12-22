@@ -1,7 +1,9 @@
 // X Droids Alpha 1.1 — 100% Real 32-Bit GBA Pixel-Art PNG Asset Loader
-// Reuses all verified PNGs from map-builder/assets/ + new indoor/battle/Maya PNGs in assets/game/.
+// Loads verified map-builder PNGs + indoor/battle/Maya PNGs + true 8-dir walk & NPC idle PNG sheets.
 
 export const TILE_SIZE = 16;
+
+export const DIR8_ORDER = ["s", "se", "e", "ne", "n", "nw", "w", "sw"];
 
 export const GROUND_TILES = [
   { id: "grass", name: "Sunlit Grass", solid: false },
@@ -51,6 +53,15 @@ export const DROID_ARCHETYPE_IDS = [
 
 const CHAR_STYLES = ["cap", "spiky", "goggles", "headband", "bob", "hood"];
 
+const NPC_IDLE_MAP = {
+  maya: "npc_maya_idle.png",
+  spiky: "npc_kai_idle.png",
+  headband: "npc_headband_idle.png",
+  bob: "npc_bob_idle.png",
+  goggles: "npc_goggles_idle.png",
+  hood: "npc_hood_idle.png",
+};
+
 function loadImage(src) {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -59,6 +70,44 @@ function loadImage(src) {
     img.onerror = () => reject(new Error(`Failed to load PNG: ${src}`));
     img.src = src;
   });
+}
+
+function sliceCell(img, sx, sy, sw, sh) {
+  const c = document.createElement("canvas");
+  c.width = sw;
+  c.height = sh;
+  const ctx = c.getContext("2d");
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+  return c;
+}
+
+function slice8DirSheet(img, cw = 32, ch = 40) {
+  const anim8 = {};
+  DIR8_ORDER.forEach((dir, rowIdx) => {
+    const f0 = sliceCell(img, 0, rowIdx * ch, cw, ch);
+    const f1 = sliceCell(img, cw, rowIdx * ch, cw, ch);
+    const w1 = sliceCell(img, cw * 2, rowIdx * ch, cw, ch);
+    const w2 = sliceCell(img, cw * 3, rowIdx * ch, cw, ch);
+    anim8[dir] = {
+      idle: [f0, f1],
+      walk: [f0, w1, f0, w2],
+    };
+  });
+  // Cardinal aliases for backwards-compatibility
+  anim8.down = anim8.s;
+  anim8.up = anim8.n;
+  anim8.left = anim8.w;
+  anim8.right = anim8.e;
+  return anim8;
+}
+
+function sliceIdleSheet(img, count = 3, cw = 32, ch = 40) {
+  const frames = [];
+  for (let i = 0; i < count; i++) {
+    frames.push(sliceCell(img, i * cw, 0, cw, ch));
+  }
+  return frames;
 }
 
 function makeSpriteFlip(img, flipX = false, bobY = 0) {
@@ -79,12 +128,29 @@ function makeSpriteFlip(img, flipX = false, bobY = 0) {
   return c;
 }
 
+function makeFallbackAnim8(baseImg) {
+  const r0 = makeSpriteFlip(baseImg, false, 0);
+  const r1 = makeSpriteFlip(baseImg, false, -1);
+  const r2 = makeSpriteFlip(baseImg, false, -2);
+  const l0 = makeSpriteFlip(baseImg, true, 0);
+  const l1 = makeSpriteFlip(baseImg, true, -1);
+  const l2 = makeSpriteFlip(baseImg, true, -2);
+  const rightSet = { idle: [r0, r1], walk: [r0, r2, r0, r1] };
+  const leftSet = { idle: [l0, l1], walk: [l0, l2, l0, l1] };
+  return {
+    s: rightSet, se: rightSet, e: rightSet, ne: rightSet,
+    n: rightSet, nw: leftSet, w: leftSet, sw: leftSet,
+    down: rightSet, up: rightSet, left: leftSet, right: rightSet,
+  };
+}
+
 export async function loadAllAssets() {
   const manifest = [];
   const add = (key, path) => manifest.push([key, path]);
 
   const MB = "map-builder/assets";
   const GM = "assets/game";
+  const AN = "assets/game/anim";
 
   // Ground tiles
   for (const t of ["grass", "grass_v2", "grass_tuft", "grass_flower", "grass_flower_pink", "cobble", "cobble_curb", "sandstone", "arena_sand", "water_1", "water_2"]) {
@@ -109,11 +175,23 @@ export async function loadAllAssets() {
   add("cp:maya", `${GM}/portrait_maya.png`);
   add("cs:maya", `${GM}/sprite_maya.png`);
 
+  // True 8-directional walk & idle PNG sheets
+  add("anim:hero", `${AN}/hero_sheet.png`);
+  add("anim:droid_crosser", `${AN}/droid_crosser_sheet.png`);
+  add("anim:droid_zeta", `${AN}/droid_zeta_sheet.png`);
+  add("anim:droid_grave", `${AN}/droid_grave_sheet.png`);
+
+  // NPC 3-frame breathing/blink idle PNG sheets
+  for (const [key, fname] of Object.entries(NPC_IDLE_MAP)) {
+    add(`idle:${key}`, `${AN}/${fname}`);
+  }
+
   // Backgrounds (Battle meadow + 3 Indoor GBA maps)
   add("bg:battle_meadow", `${GM}/battle_meadow_bg.png`);
   add("bg:bedroom", `${GM}/bedroom_bg.png`);
   add("bg:lab", `${GM}/lab_bg.png`);
   add("bg:colosseum", `${GM}/colosseum_bg.png`);
+  add("emblem:ai_core", `${GM}/ai_core_emblem.png`);
 
   // 8 Modular X Droid Archetypes (full, field, core, hd, la, ra, lg)
   for (const id of DROID_ARCHETYPE_IDS) {
@@ -163,9 +241,12 @@ export async function loadAllAssets() {
       up: [makeSpriteFlip(base, false, 0), makeSpriteFlip(base, false, -2)],
       right: [makeSpriteFlip(base, false, 0), makeSpriteFlip(base, false, -2)],
       left: [makeSpriteFlip(base, true, 0), makeSpriteFlip(base, true, -2)],
+      idleFrames: raw[`idle:${st}`] ? sliceIdleSheet(raw[`idle:${st}`], 3, 32, 40) : [base, base, base],
       raw: base,
     };
   }
+  // Wire true 8-dir walk & idle sheet onto Hero ("cap")
+  sprites.cap.anim8 = slice8DirSheet(raw["anim:hero"], 32, 40);
 
   const droids = { exo: {} };
   for (const slot of ["full", "core", "hd", "la", "ra", "lg"]) {
@@ -183,6 +264,8 @@ export async function loadAllAssets() {
       down: [makeSpriteFlip(f, false, 0), makeSpriteFlip(f, false, -2)],
       up: [makeSpriteFlip(f, false, 0), makeSpriteFlip(f, false, -2)],
     };
+    const sheetKey = `anim:droid_${id}`;
+    droids[id].anim8 = raw[sheetKey] ? slice8DirSheet(raw[sheetKey], 32, 40) : makeFallbackAnim8(f);
   }
 
   const backgrounds = {
@@ -192,10 +275,11 @@ export async function loadAllAssets() {
     colosseum: raw["bg:colosseum"],
   };
 
-  return { ground, edges, objects, portraits, sprites, droids, backgrounds };
+  const emblems = { aiCore: raw["emblem:ai_core"] };
+  return { ground, edges, objects, portraits, sprites, droids, backgrounds, emblems };
 }
 
-// Cache composited 128x128 modular droid PNGs for crisp 60fps battle & bay rendering
+// Cache composited 128x128 modular droid PNGs for crisp 60fps battle & deck rendering
 const compositeCache = new Map();
 
 export function getCompositeDroidCanvas(assets, parts, broken = {}) {
@@ -203,8 +287,7 @@ export function getCompositeDroidCanvas(assets, parts, broken = {}) {
   const la = parts.la || "crosser";
   const ra = parts.ra || "crosser";
   const lg = parts.lg || "crosser";
-  const bKey = `${broken.hd ? 1 : 0}${broken.la ? 1 : 0}${broken.ra ? 1 : 0}${broken.lg ? 1 : 0}`;
-  const key = `${hd}|${la}|${ra}|${lg}|${bKey}`;
+  const key = `${hd}:${la}:${ra}:${lg}:${broken.hd ? 1 : 0}${broken.la ? 1 : 0}${broken.ra ? 1 : 0}${broken.lg ? 1 : 0}`;
   if (compositeCache.has(key)) return compositeCache.get(key);
 
   const c = document.createElement("canvas");
@@ -213,25 +296,17 @@ export function getCompositeDroidCanvas(assets, parts, broken = {}) {
   const ctx = c.getContext("2d");
   ctx.imageSmoothingEnabled = false;
 
-  const anyBroken = Boolean(broken.hd || broken.la || broken.ra || broken.lg);
-  const allSame = hd === la && hd === ra && hd === lg;
+  const drawSlot = (arch, slot, isBroken) => {
+    const img = isBroken ? assets.droids.exo[slot] : assets.droids[arch]?.[slot];
+    if (img) ctx.drawImage(img, 0, 0, 128, 128);
+  };
 
-  if (allSame && !anyBroken && assets.droids[hd]?.full) {
-    ctx.drawImage(assets.droids[hd].full, 0, 0, 128, 128);
-  } else {
-    const lgImg = broken.lg ? assets.droids.exo.lg : assets.droids[lg]?.lg;
-    const coreId = (broken.hd && broken.lg) ? "exo" : (broken.hd ? lg : hd);
-    const coreImg = assets.droids[coreId]?.core;
-    const raImg = broken.ra ? assets.droids.exo.ra : assets.droids[ra]?.ra;
-    const laImg = broken.la ? assets.droids.exo.la : assets.droids[la]?.la;
-    const hdImg = broken.hd ? assets.droids.exo.hd : assets.droids[hd]?.hd;
-
-    if (lgImg) ctx.drawImage(lgImg, 0, 0, 128, 128);
-    if (coreImg) ctx.drawImage(coreImg, 0, 0, 128, 128);
-    if (raImg) ctx.drawImage(raImg, 0, 0, 128, 128);
-    if (laImg) ctx.drawImage(laImg, 0, 0, 128, 128);
-    if (hdImg) ctx.drawImage(hdImg, 0, 0, 128, 128);
-  }
+  // Layer order: legs -> core -> right arm -> left arm -> head
+  drawSlot(lg, "lg", broken.lg);
+  drawSlot(hd, "core", false);
+  drawSlot(ra, "ra", broken.ra);
+  drawSlot(la, "la", broken.la);
+  drawSlot(hd, "hd", broken.hd);
 
   compositeCache.set(key, c);
   return c;
