@@ -308,7 +308,10 @@ export async function loadAllAssets() {
 
   const run2d = {};
   for (const id of DROID_ARCHETYPE_IDS) {
-    run2d[id] = sliceIdleSheet(raw[`run2d:${id}`], 4, 64, 64);
+    const sheet = raw[`run2d:${id}`];
+    const fw = Math.round((sheet.naturalWidth || sheet.width) / 4);
+    const fh = sheet.naturalHeight || sheet.height;
+    run2d[id] = sliceIdleSheet(sheet, 4, fw, fh);
   }
 
   const emblems = { aiCore: raw["emblem:ai_core"] };

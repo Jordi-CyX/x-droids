@@ -82,6 +82,7 @@ function makeCombatant(def, side, lane, idx) {
     shieldBannerTime: 0,
     startDelay: side === "enemy" ? idx * 0.22 : 0,
     stepPhase: idx * 1.3,
+    lastRunFrame: -1,
     dustTimer: idx * 0.09,
     isPlayerControlled: side === "player",
   };
@@ -203,25 +204,47 @@ export class BattleEngine {
         if (d.state === "ready") continue;
 
         const legMult = d.broken.lg ? 0.55 : 1.0;
+        const archId = d.parts.hd || "crosser";
+        const isTank = archId === "grave";
+        const isHover = archId === "valkyr";
 
         if (d.state === "advance") {
-          const chargeMult = d.queuedAction?.partStats?.chargeMult || 1.0;
+          const partStats = d.queuedAction?.partStats;
+          const chargeMult = partStats?.chargeMult || 1.0;
+          const speedTier = partStats?.speedTier || "MED";
+          const tierBoost = speedTier === "FAST" ? 1.24 : speedTier === "SLOW" ? 0.84 : 1.0;
           const runRate = d.baseSpeed * chargeMult * this.fieldSpeedMult * legMult;
-          d.stepPhase += dt * (8.5 + chargeMult * 3.2) * legMult;
+
+          // Tie 4-frame animation speed dynamically to real velocity, speedTier & leg damage
+          const velNorm = Math.max(0.45, Math.min(2.1, runRate / 0.28));
+          const limpFactor = d.broken.lg ? 0.78 : 1.0;
+          const animFps = (6.8 + velNorm * 5.2) * tierBoost * limpFactor;
+          d.stepPhase += dt * animFps;
           d.progress += runRate * dt;
 
-          d.dustTimer -= dt;
-          if (d.dustTimer <= 0) {
-            d.dustTimer = 0.17 + Math.random() * 0.08;
-            this.fieldDust.push({
-              lane: d.lane,
-              side: d.side,
-              progress: Math.max(0, d.progress - 0.035),
-              age: 0,
-              life: 0.36,
-              dir: d.side === "player" ? -1 : 1,
-              scale: 0.78 + Math.random() * 0.30,
-            });
+          // Stride-synced dust puffs on authentic contact / exhaust frames
+          const curFrame = Math.floor(d.stepPhase) % 4;
+          if (curFrame !== d.lastRunFrame) {
+            d.lastRunFrame = curFrame;
+            const isContactFrame = isTank || isHover
+              ? (curFrame === 1 || curFrame === 3)
+              : (curFrame === 0 || curFrame === 2);
+            if (isContactFrame) {
+              this.fieldDust.push({
+                lane: d.lane,
+                side: d.side,
+                progress: Math.max(0, d.progress - (isTank ? 0.048 : 0.032)),
+                age: 0,
+                life: isHover ? 0.26 : isTank ? 0.42 : 0.34,
+                dir: d.side === "player" ? -1 : 1,
+                scale: isHover
+                  ? 0.52 + Math.random() * 0.16
+                  : isTank
+                    ? 0.92 + Math.random() * 0.24
+                    : (speedTier === "FAST" ? 0.84 : 0.72) + Math.random() * 0.22,
+                alphaMult: isHover ? 0.58 : 0.95,
+              });
+            }
           }
 
           if (d.progress >= 1.0) {
@@ -232,12 +255,33 @@ export class BattleEngine {
         } else if (d.state === "cooldown") {
           const coolMult = d.coolMult || 1.0;
           const backRate = d.baseSpeed * coolMult * 1.12 * this.fieldSpeedMult * legMult;
-          d.stepPhase += dt * (7.2 + coolMult * 2.4) * legMult;
+          const velNorm = Math.max(0.45, Math.min(1.9, backRate / 0.28));
+          const limpFactor = d.broken.lg ? 0.75 : 1.0;
+          d.stepPhase += dt * (6.0 + velNorm * 4.4) * limpFactor;
           d.progress -= backRate * dt;
+
+          // Subtle light stride dust while retreating on cooldown
+          const curFrame = Math.floor(d.stepPhase) % 4;
+          if (curFrame !== d.lastRunFrame) {
+            d.lastRunFrame = curFrame;
+            if (curFrame === 0 || (isTank && curFrame === 2)) {
+              this.fieldDust.push({
+                lane: d.lane,
+                side: d.side,
+                progress: Math.min(1, d.progress + 0.025),
+                age: 0,
+                life: 0.26,
+                dir: d.side === "player" ? 1 : -1,
+                scale: isHover ? 0.42 : 0.58 + Math.random() * 0.14,
+                alphaMult: 0.55,
+              });
+            }
+          }
 
           if (d.progress <= 0.0) {
             d.progress = 0.0;
             d.state = "ready";
+            d.lastRunFrame = -1;
             if (d.isPlayerControlled) {
               this.openCommandFor(d);
               return;
@@ -1084,7 +1128,8 @@ export class BattleEngine {
       const px = homeX + (barrierX - homeX) * p.progress + p.dir * frac * sprSize * 0.32;
       const py = ly + sprSize * 0.08 - frac * sprSize * 0.10;
       const dustSz = Math.round(sprSize * 0.36 * p.scale * (0.85 + frac * 0.40));
-      this.drawFxFrame(ctx, this.assets.fx.dustPuff, frac, px, py, dustSz, dustSz, p.dir < 0, 1 - frac * 0.55);
+      const dustAlpha = (1 - frac * 0.60) * (p.alphaMult ?? 1.0);
+      this.drawFxFrame(ctx, this.assets.fx.dustPuff, frac, px, py, dustSz, dustSz, p.dir < 0, dustAlpha);
     }
 
     // Render all living droids using their TRUE 2D side-view 4-frame profile PNG sheets!
@@ -1103,18 +1148,74 @@ export class BattleEngine {
         (d.side === "player" && d.state !== "cooldown") ||
         (d.side === "enemy" && d.state === "cooldown");
 
-      const frames = this.assets.run2d?.[d.parts.hd] || this.assets.run2d?.crosser;
+      const archId = d.parts.hd || "crosser";
+      const isTank = archId === "grave";
+      const isHover = archId === "valkyr";
+      const frames = this.assets.run2d?.[archId] || this.assets.run2d?.crosser;
       const frameIdx = d.state === "ready" ? 0 : Math.floor(d.stepPhase) % 4;
       const frameImg = frames ? frames[frameIdx] : null;
+      const isMoving = d.state === "advance" || d.state === "cooldown";
+      const speedTier = d.queuedAction?.partStats?.speedTier || "MED";
+      const chargeMult = d.queuedAction?.partStats?.chargeMult || 1.0;
+      const isFastSprint = d.state === "advance" && !d.broken.lg && (speedTier === "FAST" || chargeMult >= 1.2);
 
-      // Ground contact shadow
+      // Stride-synced vertical bob & airborne lift factor (for grounded shadow scaling)
+      let bobY = 0;
+      let liftFactor = 0; // 0 = grounded, 1 = peak airborne/hover
+      if (isHover) {
+        const wave = Math.sin(this.phaseTime * 7.5 + d.lane * 1.9);
+        bobY = Math.round(wave * 3.2) - 4;
+        liftFactor = 0.45 + 0.35 * ((1 - wave) * 0.5);
+      } else if (isMoving) {
+        if (isTank) {
+          // Subtle heavy chassis rumble on suspension frames
+          bobY = frameIdx === 1 ? 1 : frameIdx === 3 ? -1 : 0;
+          liftFactor = frameIdx === 3 ? 0.08 : 0;
+        } else if (d.broken.lg) {
+          // Uneven limping bob when legs are broken
+          bobY = frameIdx === 1 ? 2 : frameIdx === 3 ? -1 : 0;
+          liftFactor = frameIdx === 3 ? 0.12 : 0;
+        } else {
+          // Athletic GBA 4-frame stride bob: contact(0), down(+1.5), contact(0), push-off(-2.5)
+          const strideBobs = [0, 1.5, 0, -2.5];
+          bobY = strideBobs[frameIdx];
+          liftFactor = frameIdx === 3 ? 0.55 : frameIdx === 1 ? -0.15 : 0;
+        }
+      }
+
+      // Grounded oval shadow that scales slightly on airborne/push-off frames
+      const shadowScale = Math.max(0.72, Math.min(1.08, 1.0 - liftFactor * 0.24));
+      const shadowW = sprSize * 0.68 * shadowScale;
+      const shadowH = sprSize * 0.14 * shadowScale;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0.55, 0.92 - liftFactor * 0.30);
       ctx.drawImage(
         this.assets.edges.shadow_ellipse,
-        x - sprSize * 0.34,
-        ly + sprSize * 0.05,
-        sprSize * 0.68,
-        sprSize * 0.14
+        x - shadowW * 0.5,
+        ly + sprSize * 0.05 + (sprSize * 0.14 - shadowH) * 0.5,
+        shadowW,
+        shadowH
       );
+      ctx.restore();
+
+      // Subtle crisp pixel speed-lines behind FAST droids during sprint bursts (never covering sprite art)
+      if (isFastSprint) {
+        const trailDir = wantFaceRight ? -1 : 1;
+        const accent = ARCHETYPES[archId]?.accent || "#38bdf8";
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
+        const lineYs = [-sprSize * 0.62, -sprSize * 0.42, -sprSize * 0.22];
+        for (let li = 0; li < lineYs.length; li++) {
+          const pulse = ((this.phaseTime * 18 + li * 0.37 + d.lane * 0.2) % 1);
+          const len = Math.round(sprSize * (0.20 + (1 - pulse) * 0.18));
+          const startX = Math.round(x + trailDir * (sprSize * 0.36 + pulse * sprSize * 0.20));
+          const lineY = Math.round(ly + lineYs[li] + bobY);
+          ctx.globalAlpha = (1 - pulse) * 0.58;
+          ctx.fillStyle = li === 1 ? "#f8fafc" : accent;
+          ctx.fillRect(trailDir < 0 ? startX - len : startX, lineY, len, 2);
+        }
+        ctx.restore();
+      }
 
       // Active Shield Guard aura on the running field
       if (d.guardActive) {
@@ -1124,24 +1225,38 @@ export class BattleEngine {
         ctx.fillStyle = "rgba(56, 189, 248, 0.16)";
         ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.ellipse(x, ly - sprSize * 0.36, sprSize * 0.44, sprSize * 0.42, 0, 0, Math.PI * 2);
+        ctx.ellipse(x, ly - sprSize * 0.36 + bobY, sprSize * 0.44, sprSize * 0.42, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
         ctx.restore();
       }
 
-      // Draw crisp 2D side-profile sprite (zero bounce!)
+      // Forward sprint tilt while advancing, slight braking/retreat lean on cooldown
+      let tiltRad = 0;
+      if (d.state === "advance") {
+        const baseTilt = isTank ? 0.025 : isHover ? 0.075 : isFastSprint ? 0.092 : 0.058;
+        tiltRad = d.broken.lg ? baseTilt * 0.45 : baseTilt;
+      } else if (d.state === "cooldown") {
+        tiltRad = isTank ? -0.02 : -0.048;
+      }
+
+      // Draw crisp 32-bit GBA 2D side-profile sprite with stride-synced bob & sprint tilt
       if (frameImg) {
         ctx.save();
         ctx.imageSmoothingEnabled = false;
         if (d.state === "cooldown") {
           ctx.filter = "saturate(0.72) brightness(0.92)";
         }
-        ctx.translate(x, ly - sprSize * 0.84);
+        // Pivot cleanly near the droid's feet/ground baseline for natural forward/back lean
+        const pivotY = Math.round(ly + sprSize * 0.12 + bobY);
+        ctx.translate(x, pivotY);
         if (!wantFaceRight) {
           ctx.scale(-1, 1);
         }
-        ctx.drawImage(frameImg, -sprSize / 2, 0, sprSize, sprSize);
+        if (tiltRad !== 0) {
+          ctx.rotate(tiltRad);
+        }
+        ctx.drawImage(frameImg, -sprSize / 2, -sprSize * 0.96, sprSize, sprSize);
         ctx.restore();
       }
 
