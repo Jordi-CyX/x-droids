@@ -1748,3 +1748,195 @@ html, body {
     padding: 3px 7px;
   }
 }
+
+
+/* ============================================================
+   CLASSIC 95% GBA CROSSBATTLE: FIXED BOTTOM NEOPOLIS TEXT BOX,
+   TACTICAL TAGS, LEADER & TERRAIN BADGES, WINNER-TAKES-1-PART
+   ============================================================ */
+
+/* Lift #battle-cmd cleanly above the fixed bottom Neopolis GBA text box */
+#battle-cmd {
+  bottom: calc(82px + var(--sab));
+}
+@media (max-width: 780px) {
+  #battle-cmd {
+    bottom: calc(70px + var(--sab));
+  }
+}
+
+#battle-gba-box {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(8px + var(--sab));
+  width: min(860px, calc(100vw - 18px));
+  z-index: 42;
+  pointer-events: none;
+  padding: 6px 14px 7px;
+  background: linear-gradient(180deg, var(--panel-mid) 0%, var(--panel-deep) 65%, var(--bg-night) 100%);
+  border: 2.5px solid var(--gold-bright);
+  box-shadow:
+    0 0 0 2px var(--bg-void),
+    0 8px 24px rgba(0, 0, 0, 0.78),
+    inset 0 0 18px rgba(11, 59, 153, 0.42);
+  clip-path: polygon(10px 0%, 100% 0%, calc(100% - 10px) 100%, 0% 100%);
+}
+.battle-gba-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.battle-gba-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.battle-gba-speaker {
+  display: inline-block;
+  padding: 1px 8px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  color: var(--bg-void);
+  background: linear-gradient(180deg, var(--gold-bright) 0%, var(--gold-mid) 100%);
+  box-shadow: 0 0 0 1px var(--bg-void);
+}
+.battle-gba-terrain {
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--highlight-blue);
+  text-transform: uppercase;
+}
+.battle-gba-body {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 28px;
+}
+.battle-gba-text {
+  font-size: 11.5px;
+  line-height: 1.32;
+  font-weight: 700;
+  color: var(--text-light);
+  text-shadow: 0 2px 0 var(--bg-void);
+  letter-spacing: 0.02em;
+}
+.battle-gba-cursor {
+  font-size: 11px;
+  color: var(--gold-bright);
+  animation: gbaBlink 0.85s steps(2, start) infinite;
+  flex-shrink: 0;
+}
+@keyframes gbaBlink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0.15; }
+}
+
+@media (max-width: 780px) {
+  #battle-gba-box {
+    bottom: calc(6px + var(--sab));
+    width: calc(100vw - 12px);
+    padding: 5px 11px 6px;
+    border-width: 2px;
+    clip-path: polygon(7px 0%, 100% 0%, calc(100% - 7px) 100%, 0% 100%);
+  }
+  .battle-gba-speaker {
+    font-size: 8px;
+    padding: 1px 6px;
+  }
+  .battle-gba-terrain {
+    font-size: 7.5px;
+  }
+  .battle-gba-body {
+    min-height: 24px;
+  }
+  .battle-gba-text {
+    font-size: 9.5px;
+    line-height: 1.28;
+  }
+}
+
+/* Classic Tactical Part Tags (100% Neopolis palette — ZERO green) */
+.cmd-tag.tag-pierce  { color: var(--gold-bright); text-shadow: 0 0 6px rgba(252, 196, 60, 0.55); }
+.cmd-tag.tag-berserk { color: var(--core-red); text-shadow: 0 0 6px rgba(218, 49, 36, 0.6); }
+.cmd-tag.tag-guard   { color: var(--gold-warm); text-shadow: 0 0 6px rgba(247, 182, 98, 0.5); }
+.cmd-tag.tag-emp     { color: var(--highlight-blue); text-shadow: 0 0 7px rgba(66, 111, 193, 0.7); }
+.cmd-tag.tag-scan    { color: var(--gold-bright); text-shadow: 0 0 6px rgba(252, 196, 60, 0.45); }
+.cmd-tag.tag-shoot   { color: var(--text-steel); }
+
+/* Analyse Leader & Terrain Badges */
+.analyse-card.is-leader {
+  border-color: var(--core-red);
+  box-shadow: inset 0 0 16px rgba(218, 49, 36, 0.25), 0 0 0 1px var(--bg-void);
+}
+.analyse-name-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.analyse-leader-badge {
+  display: inline-block;
+  padding: 1px 5px;
+  font-size: 7.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text-light);
+  background: linear-gradient(180deg, var(--core-red) 0%, var(--core-dark) 100%);
+  border: 1px solid var(--gold-bright);
+  flex-shrink: 0;
+}
+.analyse-sub-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.analyse-terrain-badge {
+  font-size: 7.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  padding: 1px 5px;
+  background: var(--bg-void);
+  border: 1px solid var(--royal);
+  color: var(--gold-warm);
+}
+.analyse-terrain-badge.grade-s {
+  border-color: var(--gold-bright);
+  color: var(--gold-bright);
+}
+.analyse-terrain-badge.grade-c {
+  border-color: var(--core-dark);
+  color: var(--core-red);
+}
+
+/* Winner-Takes-1-Part Loot Card */
+.loot-item.loot-featured {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  background: linear-gradient(180deg, var(--panel-mid) 0%, var(--panel-deep) 100%);
+  border: 2px solid var(--gold-bright);
+  box-shadow: 0 0 0 1px var(--bg-void), inset 0 0 14px rgba(252, 196, 60, 0.16);
+}
+.loot-badge {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--gold-bright);
+}
+.loot-part-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-light);
+}
+.loot-part-meta {
+  font-size: 9.5px;
+  color: var(--highlight-blue);
+  letter-spacing: 0.04em;
+}

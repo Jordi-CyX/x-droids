@@ -2,11 +2,13 @@
 import { loadAllAssets, getCompositeDroidCanvas } from "./assets.js";
 import {
   ARCHETYPES,
+  TERRAINS,
   STARTER_IDS,
   INTRO_CUTSCENE_BEATS,
   COLOSSEUM_ROUNDS,
   getRivalStarter,
   getPartStats,
+  getTerrainBonus,
 } from "./data.js";
 import { OverworldEngine } from "./overworld.js";
 import { BattleEngine } from "./battle.js";
@@ -41,6 +43,10 @@ const ui = {
   battleCmdBtns: document.getElementById("battle-cmd-buttons"),
   battleCmdSub: document.getElementById("battle-cmd-sub"),
   battleCmdAnalyse: document.getElementById("battle-cmd-analyse"),
+  battleGbaBox: document.getElementById("battle-gba-box"),
+  battleGbaSpeaker: document.getElementById("battle-gba-speaker"),
+  battleGbaTerrain: document.getElementById("battle-gba-terrain"),
+  battleGbaText: document.getElementById("battle-gba-text"),
   btnCmdBack: document.getElementById("btn-cmd-back"),
   cmdOdWrap: document.getElementById("cmd-od-wrap"),
   cmdOdFill: document.getElementById("cmd-od-fill"),
@@ -329,6 +335,7 @@ function enterOverworld(sceneId, spawnOverride = null) {
   battle = null;
   ui.title.classList.remove("visible");
   ui.battleCmd.classList.add("hidden");
+  ui.battleGbaBox?.classList.add("hidden");
   overworld.enterScene(sceneId, spawnOverride);
   state.scene = sceneId;
   saveState();
@@ -417,6 +424,7 @@ function triggerRivalChallenge() {
   showDialogue(lines, () => {
     startBattle({
       type: "rival",
+      terrain: "STREET",
       enemyTamerName: "Rival Kai",
       enemyPortrait: "spiky",
       playerTeam: [
@@ -462,6 +470,7 @@ function openColosseumModal() {
         showDialogue([{ speaker: r.opponentName.toUpperCase(), portrait: r.portrait, text: r.intro }], () => {
           startBattle({
             type: "colosseum",
+            terrain: r.terrain || "COLOSSEUM",
             roundDef: r,
             enemyTamerName: r.opponentName,
             enemyPortrait: r.portrait,
@@ -550,6 +559,7 @@ function startBattle(meta) {
   ui.hud.classList.add("hidden");
   ui.battleCmd.classList.add("hidden");
   ui.battleCmdSub.classList.add("hidden");
+  ui.battleGbaBox?.classList.remove("hidden");
   audioPlay("crossbattle", true);
 
   let cmdState = { droid: null, foes: [], allies: [], selectedSlot: null, targetId: null, view: "root" };
@@ -576,20 +586,22 @@ function startBattle(meta) {
 
   const renderAnalysePanel = () => {
     if (!battle) return;
+    battle.revealEnemyLeader("analyse");
     const enemies = battle.getEnemies();
     ui.battleCmdAnalyse.innerHTML = "";
 
     const banner = document.createElement("div");
     banner.className = "analyse-banner";
-    banner.innerHTML = `<span>ENEMY SQUAD ANALYSIS (${enemies.filter((e) => !e.ko).length}/${enemies.length} ACTIVE)</span><span class="analyse-free-tag">FREE SCAN · NO TURN COST</span>`;
+    banner.innerHTML = `<span>ENEMY ANALYSIS · TERRAIN: ${battle.terrain.label} (${enemies.filter((e) => !e.ko).length}/${enemies.length} ACTIVE)</span><span class="analyse-free-tag">LEADER REVEALED · FREE</span>`;
     ui.battleCmdAnalyse.appendChild(banner);
 
     const grid = document.createElement("div");
     grid.className = "analyse-grid";
 
     for (const enemy of enemies) {
+      const isLeader = Boolean(enemy.isLeader);
       const card = document.createElement("div");
-      card.className = "analyse-card" + (enemy.ko ? " is-ko" : "");
+      card.className = "analyse-card" + (enemy.ko ? " is-ko" : "") + (isLeader ? " is-leader" : "");
 
       const sprCanvas = getCompositeDroidCanvas(assets, enemy.parts, enemy.broken);
       const sprUrl = sprCanvas.toDataURL();
@@ -621,12 +633,21 @@ function startBattle(meta) {
         })
         .join("");
 
+      const grade = enemy.terrainMod?.grade || "B";
+      const gradeCls = grade === "S" ? " grade-s" : grade === "C" ? " grade-c" : "";
+      const leaderHtml = isLeader ? '<span class="analyse-leader-badge">★ LEADER</span>' : "";
       card.innerHTML = `
         <div class="analyse-card-head">
           <img class="analyse-sprite" src="${sprUrl}" alt="${enemy.name}" />
           <div class="analyse-meta">
-            <div class="analyse-name">${enemy.name.toUpperCase()}</div>
-            <div class="analyse-status ${enemy.ko ? "ko" : ""}">${enemy.ko ? "DEFEATED (KO)" : "ACTIVE COMBATANT"}</div>
+            <div class="analyse-name-row">
+              <div class="analyse-name">${enemy.name.toUpperCase()}</div>
+              ${leaderHtml}
+            </div>
+            <div class="analyse-sub-row">
+              <div class="analyse-status ${enemy.ko ? "ko" : ""}">${enemy.ko ? "DEFEATED (KO)" : isLeader ? "LEADER — KO TO WIN" : "SQUAD UNIT"}</div>
+              <span class="analyse-terrain-badge${gradeCls}">${(enemy.legType || "Biped").toUpperCase()} [${grade}]</span>
+            </div>
           </div>
         </div>
         <div class="analyse-parts">${partsHtml}</div>
@@ -763,8 +784,8 @@ function startBattle(meta) {
 
     const st = getPartStats(droid.parts[slot], slot);
 
-    // SHIELD: instant launch!
-    if (st.type === "Shield") {
+    // GUARD / SHIELD or TACTICAL SCAN: instant launch!
+    if (st.type === "Shield" || st.guard || st.type === "Scan" || st.scan) {
       battle.selectPlayerCommand(slot, droid.id, null);
       return;
     }
@@ -872,14 +893,24 @@ function startBattle(meta) {
       const disabled = broken || outOfAmmo;
       const speedTier = st.speedTier || "MED";
       const speedCls = speedTier === "FAST" ? "spd-fast" : speedTier === "SLOW" ? "spd-slow" : "spd-med";
-      const tagHtml =
-        st.type === "Repair"
-          ? '<span class="cmd-tag tag-repair">+ REPAIR</span>'
-          : st.type === "Shield"
-          ? '<span class="cmd-tag tag-shield">[S] SHIELD</span>'
+      const tacLabel = (st.tacTag || (st.type === "Repair" ? "REPAIR" : st.type === "Shield" ? "GUARD" : st.aim ? "AIM" : "SHOOT")).toUpperCase();
+      const tagCls =
+        st.berserk
+          ? "tag-berserk"
+          : st.pierce
+          ? "tag-pierce"
+          : st.guard || st.type === "Shield"
+          ? "tag-guard"
+          : st.emp || st.type === "EMP"
+          ? "tag-emp"
+          : st.scan || st.type === "Scan"
+          ? "tag-scan"
+          : st.repair || st.type === "Repair"
+          ? "tag-repair"
           : st.aim
-          ? '<span class="cmd-tag tag-aim">[+] AIM</span>'
-          : '<span class="cmd-tag tag-rnd">RANDOM HIT</span>';
+          ? "tag-aim"
+          : "tag-shoot";
+      const tagHtml = `<span class="cmd-tag ${tagCls}">${tacLabel}</span>`;
       const ammoHtml =
         slot === "hd"
           ? `<span class="cmd-ammo ${outOfAmmo ? "empty" : ""}">${droid.headAmmo}/${droid.maxHeadAmmo}</span>`
@@ -945,11 +976,17 @@ function startBattle(meta) {
       playerPortrait: "cap",
       enemyPortrait: meta.enemyPortrait,
       enemyTamerName: meta.enemyTamerName,
+      terrain: meta.terrain || "MEADOW",
       playerTeam: meta.playerTeam,
       enemyTeam: meta.enemyTeam,
       isRivalTutorial: meta.type === "rival",
     },
     {
+      onCombatLog: (speaker, text, terrainLabel) => {
+        if (ui.battleGbaSpeaker) ui.battleGbaSpeaker.textContent = speaker || "CROSSBATTLE";
+        if (ui.battleGbaTerrain && terrainLabel) ui.battleGbaTerrain.textContent = `TERRAIN: ${terrainLabel}`;
+        if (ui.battleGbaText) ui.battleGbaText.textContent = text || "";
+      },
       onSfx: (s) => audioSfx(s),
       onHpDrain: (ms) => {
         try { window.XD_AUDIO?.playHpDrainSfx(ms); } catch {}
@@ -985,56 +1022,57 @@ function startBattle(meta) {
 
 function handleBattleEnd(won, info = {}) {
   ui.battleCmd.classList.add("hidden");
+  ui.battleGbaBox?.classList.add("hidden");
   ui.resultLoot.innerHTML = "";
 
   if (won) {
     audioSfx("victory");
-    ui.resultTitle.textContent = info?.reason === "time_up" ? "TIME UP — VICTORY!" : "CROSSBATTLE VICTORY!";
-    const lootList = [];
-    const pool = [...new Set(activeBattleMeta.lootPool || ["zeta"])];
+    ui.resultTitle.textContent =
+      info?.reason === "leader_ko"
+        ? "LEADER KO — VICTORY!"
+        : info?.reason === "time_up"
+        ? "TIME UP — VICTORY!"
+        : "CROSSBATTLE VICTORY!";
+
+    // Classic Winner-Takes-1-Part Loot from the defeated enemy squad!
+    const enemyArchs = [
+      ...new Set([
+        ...(activeBattleMeta.enemyTeam || []).flatMap((e) => Object.values(e.parts || {})),
+        ...(activeBattleMeta.lootPool || ["zeta"]),
+      ]),
+    ].filter((id) => Boolean(ARCHETYPES[id]));
     const slots = ["hd", "la", "ra", "lg"];
-    const shuffle = (arr) => {
-      const copy = [...arr];
-      for (let i = copy.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [copy[i], copy[j]] = [copy[j], copy[i]];
-      }
-      return copy;
-    };
+    const slotNames = { hd: "HEAD", la: "LEFT ARM", ra: "RIGHT ARM", lg: "LEGS" };
 
     const unowned = [];
     const owned = [];
-    for (const arch of pool) {
+    for (const arch of enemyArchs) {
       for (const slot of slots) {
         if (!state.inventory[slot].includes(arch)) unowned.push({ arch, slot, isNew: true });
         else owned.push({ arch, slot, isNew: false });
       }
     }
 
-    const picked = [];
-    const usedSlots = new Set();
-    const tryPick = (candidates) => {
-      for (const c of shuffle(candidates)) {
-        if (picked.length >= 2) break;
-        // Never pick two identical (arch, slot) drops, and avoid repeating the same slot in one victory
-        if (picked.some((p) => p.arch === c.arch && p.slot === c.slot)) continue;
-        if (usedSlots.has(c.slot) && candidates.some((x) => !usedSlots.has(x.slot))) continue;
-        picked.push(c);
-        usedSlots.add(c.slot);
-      }
-    };
-    tryPick(unowned);
-    if (picked.length < 2) tryPick(owned);
-
-    for (const item of picked) {
-      const st = getPartStats(item.arch, item.slot);
-      if (item.isNew) {
-        state.inventory[item.slot].push(item.arch);
-        lootList.push(`NEW PART: ${ARCHETYPES[item.arch].name} ${st.name} (${item.slot.toUpperCase()})`);
-      } else {
-        lootList.push(`SPARE PART (OWNED): ${ARCHETYPES[item.arch].name} ${st.name} (${item.slot.toUpperCase()})`);
-      }
+    const pool = unowned.length > 0 ? unowned : owned;
+    const reward = pool[Math.floor(Math.random() * pool.length)] || { arch: enemyArchs[0] || "zeta", slot: "ra", isNew: false };
+    const st = getPartStats(reward.arch, reward.slot);
+    if (reward.isNew && !state.inventory[reward.slot].includes(reward.arch)) {
+      state.inventory[reward.slot].push(reward.arch);
     }
+
+    const statNote =
+      reward.slot === "lg"
+        ? `${(st.type || "Biped").toUpperCase()} · SPD ${Math.round((st.speed || 1) * 100)} · EVA ${st.evade || 15}`
+        : `${(st.tacTag || st.type || "ATTACK").toUpperCase()} · PWR ${st.power || 0} · ${st.speedTier || "MED"}`;
+
+    const lootCard = document.createElement("div");
+    lootCard.className = "loot-item loot-featured";
+    lootCard.innerHTML = `
+      <div class="loot-badge">WINNER-TAKES-1-PART · ${reward.isNew ? "NEW PART ACQUIRED" : "SPARE PART (IN DECK)"}</div>
+      <div class="loot-part-name">${ARCHETYPES[reward.arch].name.toUpperCase()} — ${st.name} (${slotNames[reward.slot]})</div>
+      <div class="loot-part-meta">${statNote} · Equip in Droid Deck</div>
+    `;
+    ui.resultLoot.appendChild(lootCard);
 
     if (activeBattleMeta.type === "rival") {
       state.rivalDefeated = true;
@@ -1045,16 +1083,15 @@ function handleBattleEnd(won, info = {}) {
       ui.resultSub.textContent = r.victory;
     }
 
-    for (const txt of lootList) {
-      const div = document.createElement("div");
-      div.className = "loot-item";
-      div.textContent = txt;
-      ui.resultLoot.appendChild(div);
-    }
     saveState();
   } else {
     audioSfx("defeat");
-    ui.resultTitle.textContent = info?.reason === "time_up" ? "TIME UP — DEFEAT!" : "DEFEAT — REGROUP!";
+    ui.resultTitle.textContent =
+      info?.reason === "leader_ko"
+        ? "LEADER KO — DEFEAT!"
+        : info?.reason === "time_up"
+        ? "TIME UP — DEFEAT!"
+        : "DEFEAT — REGROUP!";
     ui.resultSub.textContent = "Your X Droid was repaired automatically. Swap parts in your Droid Deck and try again!";
   }
 
@@ -1062,7 +1099,7 @@ function handleBattleEnd(won, info = {}) {
 }
 
 // ============================================================
-// MAIN RENDER & UPDATE LOOP
+// MAIN GAME LOOP
 // ============================================================
 let lastTs = 0;
 function loop(ts) {

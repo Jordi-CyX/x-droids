@@ -183,7 +183,7 @@ export class OverworldEngine {
     this.rivalTriggeredThisVisit = false;
     this.clearTapPath();
     if (sceneId === "town") {
-      const sp = spawnOverride || { x: 20.5 * TILE_SIZE, y: 5.5 * TILE_SIZE, dir: "s" };
+      const sp = spawnOverride || { x: 19.6 * TILE_SIZE, y: 6.8 * TILE_SIZE, dir: "s" };
       this.player.x = sp.x;
       this.player.y = sp.y;
       this.player.dir = normalizeDir(sp.dir);
@@ -194,47 +194,7 @@ export class OverworldEngine {
       this.player.y = sp.y;
       this.player.dir = normalizeDir(sp.dir);
     }
-    const behindVec = {
-      s: [0, -1], n: [0, 1], e: [-1, 0], w: [1, 0],
-      se: [-0.7, -0.7], sw: [0.7, -0.7], ne: [-0.7, 0.7], nw: [0.7, 0.7],
-    };
-    const dist = sceneId === "town" ? TILE_SIZE : 20;
-    const primary = behindVec[this.player.dir] || [0, -1];
-    const candidates = [primary, [0, -1], [0, 1], [-1, 0], [1, 0]];
-    let fx = this.player.x + primary[0] * dist;
-    let fy = this.player.y + primary[1] * dist;
-    for (const [vx, vy] of candidates) {
-      const tx = this.player.x + vx * dist;
-      const ty = this.player.y + vy * dist;
-      if (sceneId === "town") {
-        const gx = Math.floor(tx / TILE_SIZE);
-        const gy = Math.floor(ty / TILE_SIZE);
-        const m = this.townMap;
-        if (gx >= 0 && gy >= 0 && gx < m.width && gy < m.height && !m.collision[gy][gx]) {
-          fx = tx;
-          fy = ty;
-          break;
-        }
-      } else {
-        const im = INDOOR_MAPS[sceneId];
-        const b = im.walkBounds;
-        if (b && tx >= b.minX && tx <= b.maxX && ty >= b.minY && ty <= b.maxY) {
-          fx = tx;
-          fy = ty;
-          break;
-        }
-      }
-    }
     this.trail = [];
-    for (let i = 0; i < 16; i++) {
-      const frac = i / 11;
-      const clamped = Math.min(1, frac);
-      this.trail.push({
-        x: this.player.x + (fx - this.player.x) * clamped,
-        y: this.player.y + (fy - this.player.y) * clamped,
-        dir: this.player.dir,
-      });
-    }
   }
 
   clearTapPath() {
@@ -264,17 +224,17 @@ export class OverworldEngine {
           return { kind: "npc", id: n.id, targetX: n.x, targetY: n.y };
         }
       }
-      if (Math.hypot(wx - 7.5 * TILE_SIZE, wy - 6.5 * TILE_SIZE) <= 14) {
-        return { kind: "sign", targetX: 7.5 * TILE_SIZE, targetY: 6.5 * TILE_SIZE };
+      if (Math.hypot(wx - 7.5 * TILE_SIZE, wy - 6.2 * TILE_SIZE) <= 16) {
+        return { kind: "sign", targetX: 7.5 * TILE_SIZE, targetY: 6.2 * TILE_SIZE };
       }
-      if (wx >= 2.2 * TILE_SIZE && wx <= 4.8 * TILE_SIZE && wy >= 2.5 * TILE_SIZE && wy <= 4.8 * TILE_SIZE) {
-        return { kind: "door", targetX: 3.5 * TILE_SIZE, targetY: 4.2 * TILE_SIZE };
+      if (wx >= 2.5 * TILE_SIZE && wx <= 5.5 * TILE_SIZE && wy >= 3.2 * TILE_SIZE && wy <= 6.2 * TILE_SIZE) {
+        return { kind: "door", targetX: 4.1 * TILE_SIZE, targetY: 5.5 * TILE_SIZE };
       }
-      if (wx >= 19.2 * TILE_SIZE && wx <= 21.8 * TILE_SIZE && wy >= 2.5 * TILE_SIZE && wy <= 4.8 * TILE_SIZE) {
-        return { kind: "door", targetX: 20.5 * TILE_SIZE, targetY: 4.2 * TILE_SIZE };
+      if (wx >= 18.0 * TILE_SIZE && wx <= 21.0 * TILE_SIZE && wy >= 3.2 * TILE_SIZE && wy <= 6.2 * TILE_SIZE) {
+        return { kind: "door", targetX: 19.6 * TILE_SIZE, targetY: 5.5 * TILE_SIZE };
       }
-      if (wx >= 10.0 * TILE_SIZE && wx <= 13.0 * TILE_SIZE && wy <= 2.2 * TILE_SIZE) {
-        return { kind: "door", targetX: 11.5 * TILE_SIZE, targetY: 1.5 * TILE_SIZE };
+      if (wx >= 9.5 * TILE_SIZE && wx <= 13.5 * TILE_SIZE && wy <= 3.2 * TILE_SIZE) {
+        return { kind: "door", targetX: 11.5 * TILE_SIZE, targetY: 1.8 * TILE_SIZE };
       }
       return null;
     }
@@ -544,8 +504,8 @@ export class OverworldEngine {
 
   getTownNpcs(state) {
     return [
-      { id: "kai", name: "Kai", sprite: "spiky", portrait: "spiky", x: 11.5 * TILE_SIZE, y: 6.7 * TILE_SIZE, seed: 0.4 },
-      { id: "townsfolk", name: "Tamer Sam", sprite: "headband", portrait: "headband", x: 15.0 * TILE_SIZE, y: 5.2 * TILE_SIZE, seed: 1.9 },
+      { id: "kai", name: "Kai", sprite: "spiky", portrait: "spiky", x: 11.5 * TILE_SIZE, y: 6.3 * TILE_SIZE, seed: 0.4 },
+      { id: "townsfolk", name: "Tamer Sam", sprite: "headband", portrait: "headband", x: 15.6 * TILE_SIZE, y: 7.6 * TILE_SIZE, seed: 1.9 },
     ];
   }
 
@@ -591,7 +551,7 @@ export class OverworldEngine {
     if (this.scene === "bedroom") {
       const ex = INDOOR_MAPS.bedroom.exitZone;
       if (x >= ex.x && x <= ex.x + ex.w && y >= ex.y && y <= ex.y + ex.h) {
-        this.cb.onTransition("town", { x: 20.5 * TILE_SIZE, y: 5.4 * TILE_SIZE, dir: "s" });
+        this.cb.onTransition("town", { x: 19.6 * TILE_SIZE, y: 6.8 * TILE_SIZE, dir: "s" });
       }
       return;
     }
@@ -599,7 +559,7 @@ export class OverworldEngine {
     if (this.scene === "lab") {
       const ex = INDOOR_MAPS.lab.exitZone;
       if (x >= ex.x && x <= ex.x + ex.w && y >= ex.y && y <= ex.y + ex.h) {
-        this.cb.onTransition("town", { x: 3.5 * TILE_SIZE, y: 5.5 * TILE_SIZE, dir: "s" });
+        this.cb.onTransition("town", { x: 4.1 * TILE_SIZE, y: 6.8 * TILE_SIZE, dir: "s" });
       }
       return;
     }
@@ -607,7 +567,7 @@ export class OverworldEngine {
     if (this.scene === "colosseum") {
       const ex = INDOOR_MAPS.colosseum.exitZone;
       if (x >= ex.x && x <= ex.x + ex.w && y >= ex.y && y <= ex.y + ex.h) {
-        this.cb.onTransition("town", { x: 11.5 * TILE_SIZE, y: 2.8 * TILE_SIZE, dir: "s" });
+        this.cb.onTransition("town", { x: 11.5 * TILE_SIZE, y: 3.8 * TILE_SIZE, dir: "s" });
         return;
       }
       const ag = INDOOR_MAPS.colosseum.arenaGateZone;
@@ -622,25 +582,25 @@ export class OverworldEngine {
     if (this.scene === "town") {
       const tx = x / TILE_SIZE;
       const ty = y / TILE_SIZE;
-      if (tx >= 2.7 && tx <= 4.3 && ty >= 3.6 && ty <= 4.75) {
+      if (tx >= 3.2 && tx <= 4.9 && ty >= 4.9 && ty <= 6.1) {
         this.cb.onTransition("lab");
         return;
       }
-      if (tx >= 19.6 && tx <= 21.1 && ty >= 3.6 && ty <= 4.75) {
+      if (tx >= 18.8 && tx <= 20.5 && ty >= 4.9 && ty <= 6.1) {
         this.cb.onTransition("bedroom", { x: 192, y: 214, dir: "n" });
         return;
       }
-      if (tx >= 10.4 && tx <= 12.6 && ty <= 1.75) {
+      if (tx >= 10.0 && tx <= 13.0 && ty <= 2.35) {
         this.clearTapPath();
         if (!state.starterId) {
           this.doorCooldown = 1.0;
-          this.player.y = 2.5 * TILE_SIZE;
+          this.player.y = 3.5 * TILE_SIZE;
           this.cb.onDialogue([
             { speaker: "MAYA'S NOTE", portrait: "maya", text: "You need an X Droid first! Head to Maya's LAB on the west side of Starter Town." },
           ]);
         } else if (!state.rivalDefeated) {
           this.doorCooldown = 1.0;
-          this.player.y = 2.5 * TILE_SIZE;
+          this.player.y = 3.5 * TILE_SIZE;
           this.cb.onDialogue([
             { speaker: "KAI", portrait: "spiky", text: "Hey! Not so fast! You have to beat me on Droid Plaza before stepping into the Colosseum!" },
           ]);
@@ -651,8 +611,8 @@ export class OverworldEngine {
       }
 
       if (state.starterId && !state.rivalDefeated && !this.rivalTriggeredThisVisit) {
-        const distToKai = Math.hypot(x - 11.5 * TILE_SIZE, y - 6.7 * TILE_SIZE);
-        if (distToKai < 56 || (tx >= 7.5 && tx <= 14.5 && ty >= 5.5 && ty <= 9.5)) {
+        const distToKai = Math.hypot(x - 11.5 * TILE_SIZE, y - 6.3 * TILE_SIZE);
+        if (distToKai < 54 || (tx >= 8.5 && tx <= 14.5 && ty >= 6.2 && ty <= 10.0)) {
           this.rivalTriggeredThisVisit = true;
           this.clearTapPath();
           this.cb.onRivalChallenge();
@@ -716,7 +676,7 @@ export class OverworldEngine {
           return true;
         }
       }
-      if (Math.hypot(x - 7.5 * TILE_SIZE, y - 6.5 * TILE_SIZE) < 26) {
+      if (Math.hypot(x - 7.5 * TILE_SIZE, y - 6.2 * TILE_SIZE) < 28) {
         this.cb.onDialogue([
           { speaker: "TOWN SIGN", portrait: null, text: "WEST: Maya's Robotics LAB  |  NORTH: X Droid Colosseum  |  EAST: Your House" },
         ]);
@@ -802,27 +762,11 @@ export class OverworldEngine {
     ctx.scale(zoom, zoom);
     ctx.translate(-rCamX, -rCamY);
 
-    // 1. Ground tiles + 38 PNG organic edges
-    const waterFrame = Math.floor(this.time * 2) % 2;
-    for (let y = 0; y < m.height; y++) {
-      for (let x = 0; x < m.width; x++) {
-        const gId = m.ground[y][x];
-        let img;
-        if (gId === "grass") {
-          const hash = ((x * 37 + y * 17) ^ (x * y * 13)) >>> 0;
-          const vars = this.assets.ground.grassVariants;
-          img = vars[hash % vars.length];
-        } else if (gId === "water") {
-          img = this.assets.ground.water[waterFrame];
-        } else if (gId === "grass_flower") {
-          const arr = this.assets.ground.grass_flower;
-          img = arr[(x + y) % arr.length];
-        } else {
-          img = (this.assets.ground[gId] || this.assets.ground.grass)[0];
-        }
-        ctx.drawImage(img, x * ts, y * ts, ts, ts);
-        drawGroundAutoTile(ctx, this.assets, m.ground, x, y, m.width, m.height, ts);
-      }
+    // 1. Unified 32-bit GBA painted Starter Town overworld (matches Colosseum & Bedroom lighting)
+    const townBg = this.assets.backgrounds.town;
+    if (townBg) {
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(townBg, 0, 0, worldW, worldH);
     }
 
     // Subtle GBA pixel tap-marker on destination tile while walking
@@ -830,34 +774,8 @@ export class OverworldEngine {
       this.drawTapMarker(ctx, this.tapMarker.x, this.tapMarker.y, 7);
     }
 
-    // 2. Collect Y-sorted renderables
+    // 2. Collect Y-sorted live sprites with soft grounded contact shadows
     const drawList = [];
-
-    for (let y = 0; y < m.height; y++) {
-      for (let x = 0; x < m.width; x++) {
-        const objId = m.objects[y][x];
-        if (!objId) continue;
-        const meta = OBJECT_BY_ID[objId];
-        const img = this.assets.objects[objId];
-        if (!meta || !img) continue;
-        const px = x * ts;
-        const py = y * ts;
-        const pw = meta.w * ts;
-        const ph = meta.h * ts;
-        const sortY = (y + meta.h) * ts - (objId === "arena_arch" ? 18 : 2);
-        drawList.push({
-          sortY,
-          draw: () => {
-            if (objId === "lab_building" || objId === "town_house") {
-              ctx.drawImage(this.assets.edges.shadow_rect, px - 2, py + ph - 5, pw + 4, 8);
-            } else if (objId === "tree" || objId === "fountain" || objId === "bush") {
-              ctx.drawImage(this.assets.edges.shadow_ellipse, px + 1, py + ph - 6, pw - 2, 7);
-            }
-            ctx.drawImage(img, px, py, pw, ph);
-          },
-        });
-      }
-    }
 
     // Animated NPCs (real 3-frame breathing + blink PNG idle sheets)
     for (const n of this.getTownNpcs(state)) {
@@ -865,22 +783,11 @@ export class OverworldEngine {
       drawList.push({
         sortY: n.y + 4,
         draw: () => {
-          ctx.drawImage(this.assets.edges.shadow_ellipse, n.x - 7, n.y + 1, 14, 5);
+          ctx.save();
+          ctx.globalAlpha = 0.85;
+          ctx.drawImage(this.assets.edges.shadow_ellipse, n.x - 8, n.y + 1, 16, 6);
+          ctx.restore();
           ctx.drawImage(spr, Math.round(n.x - 8), Math.round(n.y - 16), 16, 20);
-        },
-      });
-    }
-
-    // Starter Follower (true 8-directional walk & idle PNG!)
-    if (state.starterId && this.trail.length > 0) {
-      const fPos = this.trail[Math.min(9, this.trail.length - 1)];
-      const leadArch = state.droidParts?.hd || state.starterId;
-      const fSpr = this.getDroidSprite(leadArch, fPos.dir, this.player.moving);
-      drawList.push({
-        sortY: fPos.y + 4,
-        draw: () => {
-          ctx.drawImage(this.assets.edges.shadow_ellipse, fPos.x - 7, fPos.y + 1, 14, 5);
-          ctx.drawImage(fSpr, Math.round(fPos.x - 8), Math.round(fPos.y - 16), 16, 20);
         },
       });
     }
@@ -890,7 +797,10 @@ export class OverworldEngine {
     drawList.push({
       sortY: this.player.y + 4,
       draw: () => {
-        ctx.drawImage(this.assets.edges.shadow_ellipse, this.player.x - 7, this.player.y + 1, 14, 5);
+        ctx.save();
+        ctx.globalAlpha = 0.85;
+        ctx.drawImage(this.assets.edges.shadow_ellipse, this.player.x - 8, this.player.y + 1, 16, 6);
+        ctx.restore();
         ctx.drawImage(pSpr, Math.round(this.player.x - 8), Math.round(this.player.y - 16), 16, 20);
       },
     });
@@ -900,13 +810,13 @@ export class OverworldEngine {
 
     if (!state.starterId) {
       const bob = Math.sin(this.time * 5) * 2;
-      this.drawGbaMarker(ctx, 3.5 * ts, 1.4 * ts + bob, "LAB");
+      this.drawGbaMarker(ctx, 4.1 * ts, 1.3 * ts + bob, "LAB");
     } else if (!state.rivalDefeated) {
       const bob = Math.sin(this.time * 5) * 2;
-      this.drawGbaMarker(ctx, 11.5 * ts, 5.2 * ts + bob, "!");
+      this.drawGbaMarker(ctx, 11.5 * ts, 4.8 * ts + bob, "!");
     } else {
       const bob = Math.sin(this.time * 5) * 2;
-      this.drawGbaMarker(ctx, 11.5 * ts, 0.3 * ts + bob, "ARENA");
+      this.drawGbaMarker(ctx, 11.5 * ts, 0.9 * ts + bob, "ARENA");
     }
 
     ctx.restore();
@@ -988,20 +898,6 @@ export class OverworldEngine {
         draw: () => {
           ctx.drawImage(this.assets.edges.shadow_ellipse, im.championPos.x - 13, im.championPos.y + 4, 26, 9);
           ctx.drawImage(cSpr, Math.round(im.championPos.x - 16), Math.round(im.championPos.y - 30), 32, 40);
-        },
-      });
-    }
-
-    // Starter Follower indoors (Lab & Colosseum)
-    if (state.starterId && this.scene !== "bedroom" && this.trail.length > 0) {
-      const fPos = this.trail[Math.min(11, this.trail.length - 1)];
-      const leadArch = state.droidParts?.hd || state.starterId;
-      const fSpr = this.getDroidSprite(leadArch, fPos.dir, this.player.moving);
-      drawList.push({
-        sortY: fPos.y + 4,
-        draw: () => {
-          ctx.drawImage(this.assets.edges.shadow_ellipse, fPos.x - 13, fPos.y + 4, 26, 9);
-          ctx.drawImage(fSpr, Math.round(fPos.x - 16), Math.round(fPos.y - 30), 32, 40);
         },
       });
     }

@@ -1,18 +1,84 @@
 // X Droids Alpha 1.1 — 100% Original X Droids Data, Archetypes, Story & Maps
 import { GROUND_BY_ID, OBJECT_BY_ID } from "./assets.js";
 
+
+export const TERRAINS = {
+  MEADOW: {
+    id: "MEADOW",
+    label: "MEADOW",
+    accent: "#FCC43C",
+    desc: "Open grass favors Hover & Multi legs",
+    mods: {
+      Hover:   { spd: 1.16, eva: 8,  grade: "S" },
+      Multi:   { spd: 1.08, eva: 4,  grade: "A" },
+      Biped:   { spd: 1.04, eva: 2,  grade: "B" },
+      Roller:  { spd: 0.96, eva: -1, grade: "C" },
+      Wheeled: { spd: 0.94, eva: -2, grade: "C" },
+      Heavy:   { spd: 0.92, eva: -2, grade: "C" },
+    },
+  },
+  STREET: {
+    id: "STREET",
+    label: "STREET",
+    accent: "#426FC1",
+    desc: "Paved plaza boosts Wheeled, Roller & Biped",
+    mods: {
+      Wheeled: { spd: 1.16, eva: 6, grade: "S" },
+      Roller:  { spd: 1.16, eva: 6, grade: "S" },
+      Biped:   { spd: 1.12, eva: 5, grade: "A" },
+      Hover:   { spd: 1.08, eva: 4, grade: "A" },
+      Heavy:   { spd: 1.06, eva: 2, grade: "B" },
+      Multi:   { spd: 1.02, eva: 1, grade: "B" },
+    },
+  },
+  COLOSSEUM: {
+    id: "COLOSSEUM",
+    label: "COLOSSEUM",
+    accent: "#FCC43C",
+    desc: "Arena stone rewards Biped & Heavy footing",
+    mods: {
+      Biped:   { spd: 1.14, eva: 6, grade: "S" },
+      Heavy:   { spd: 1.12, eva: 4, grade: "A" },
+      Wheeled: { spd: 1.10, eva: 4, grade: "A" },
+      Roller:  { spd: 1.10, eva: 4, grade: "A" },
+      Hover:   { spd: 1.08, eva: 4, grade: "A" },
+      Multi:   { spd: 1.04, eva: 2, grade: "B" },
+    },
+  },
+  CYBER: {
+    id: "CYBER",
+    label: "CYBER",
+    accent: "#426FC1",
+    desc: "Mag-grid supercharges Hover & Multi chassis",
+    mods: {
+      Hover:   { spd: 1.18, eva: 8, grade: "S" },
+      Multi:   { spd: 1.14, eva: 6, grade: "S" },
+      Biped:   { spd: 1.06, eva: 3, grade: "A" },
+      Roller:  { spd: 1.08, eva: 3, grade: "A" },
+      Wheeled: { spd: 1.04, eva: 2, grade: "B" },
+      Heavy:   { spd: 1.00, eva: 0, grade: "B" },
+    },
+  },
+};
+
+export function getTerrainBonus(terrainId, legType) {
+  const t = TERRAINS[terrainId] || TERRAINS.MEADOW;
+  const m = t.mods[legType] || { spd: 1.0, eva: 0, grade: "B" };
+  return { terrain: t, spd: m.spd, eva: m.eva, grade: m.grade };
+}
+
 export const ARCHETYPES = {
   crosser: {
     id: "crosser",
     name: "Crosser",
     role: "Fast Ranged Marksman",
-    tagline: "Blazing-fast ranged specialist with twin-burst rifle & precision sniper carbine.",
+    tagline: "Blazing-fast ranged specialist with twin-burst rifle & piercing sniper carbine.",
     starter: true,
-    accent: "#eab308",
+    accent: "#FCC43C",
     parts: {
-      hd: { name: "Optic Laser", hp: 56, power: 28, acc: 93, style: "laser", moveName: "OPTIC LASER", type: "Ranged", speedTier: "SLOW", chargeMult: 0.80, coolMult: 0.74, aim: true, maxAmmo: 3 },
-      la: { name: "Twin Rifle", hp: 48, power: 23, acc: 95, style: "rifle", moveName: "TWIN BURST", type: "Ranged", speedTier: "FAST", chargeMult: 1.32, coolMult: 1.30, aim: false },
-      ra: { name: "Sniper Carbine", hp: 48, power: 25, acc: 96, style: "rifle", moveName: "SNIPER SHOT", type: "Ranged", speedTier: "MED", chargeMult: 1.00, coolMult: 0.98, aim: true },
+      hd: { name: "Optic Laser", hp: 56, power: 28, acc: 93, style: "laser", moveName: "OPTIC LASER", type: "Ranged", tacTag: "AIM / PIERCE", pierce: true, speedTier: "SLOW", chargeMult: 0.80, coolMult: 0.74, aim: true, maxAmmo: 3 },
+      la: { name: "Twin Rifle", hp: 48, power: 23, acc: 95, style: "rifle", moveName: "TWIN BURST", type: "Ranged", tacTag: "SHOOT", speedTier: "FAST", chargeMult: 1.32, coolMult: 1.30, aim: false },
+      ra: { name: "Sniper Carbine", hp: 48, power: 25, acc: 96, style: "rifle", moveName: "SNIPER SHOT", type: "Ranged", tacTag: "AIM / PIERCE", pierce: true, speedTier: "MED", chargeMult: 1.00, coolMult: 0.98, aim: true },
       lg: { name: "Strider Greaves", hp: 54, speed: 1.24, evade: 20, type: "Biped" },
     },
   },
@@ -20,41 +86,41 @@ export const ARCHETYPES = {
     id: "zeta",
     name: "Zeta",
     role: "Fast Melee Striker",
-    tagline: "High-speed melee duelist delivering rapid plasma blade strikes.",
+    tagline: "High-speed melee duelist delivering high-risk Berserk plasma blade strikes.",
     starter: true,
-    accent: "#2563eb",
+    accent: "#426FC1",
     parts: {
-      hd: { name: "Aero Visor", hp: 54, power: 27, acc: 94, style: "slash", moveName: "BLADE DIVE", type: "Melee", speedTier: "MED", chargeMult: 0.96, coolMult: 0.90, aim: true, maxAmmo: 3 },
-      la: { name: "Plasma Saber", hp: 48, power: 30, acc: 92, style: "slash", moveName: "ARC SLASH", type: "Melee", speedTier: "MED", chargeMult: 0.98, coolMult: 0.94, aim: true },
-      ra: { name: "Viper Edge", hp: 48, power: 24, acc: 94, style: "slash", moveName: "CROSS CUT", type: "Melee", speedTier: "FAST", chargeMult: 1.36, coolMult: 1.32, aim: false },
+      hd: { name: "Aero Visor", hp: 54, power: 30, acc: 94, style: "slash", moveName: "BLADE DIVE", type: "Melee", tacTag: "BERSERK", berserk: true, speedTier: "MED", chargeMult: 0.96, coolMult: 0.86, aim: true, maxAmmo: 3 },
+      la: { name: "Plasma Saber", hp: 48, power: 33, acc: 92, style: "slash", moveName: "ARC SLASH", type: "Melee", tacTag: "BERSERK", berserk: true, speedTier: "MED", chargeMult: 0.98, coolMult: 0.88, aim: true },
+      ra: { name: "Viper Edge", hp: 48, power: 24, acc: 94, style: "slash", moveName: "CROSS CUT", type: "Melee", tacTag: "STRIKE", speedTier: "FAST", chargeMult: 1.36, coolMult: 1.32, aim: false },
       lg: { name: "Dash Thrusters", hp: 50, speed: 1.28, evade: 25, type: "Biped" },
     },
   },
   grave: {
     id: "grave",
     name: "Grave",
-    role: "Heavy Tank",
-    tagline: "Armored juggernaut on heavy wheels — shield guard & devastating artillery.",
+    role: "Heavy Tank Guardian",
+    tagline: "Armored juggernaut on heavy wheels — intercepts ally hits & fires piercing artillery.",
     starter: true,
-    accent: "#dc2626",
+    accent: "#DA3124",
     parts: {
-      hd: { name: "Horned Mortar", hp: 78, power: 40, acc: 88, style: "missile", moveName: "MORTAR SALVO", type: "Ranged", speedTier: "SLOW", chargeMult: 0.74, coolMult: 0.70, aim: true, maxAmmo: 2 },
-      la: { name: "Tower Buckler", hp: 70, power: 0, acc: 100, style: "shield", moveName: "AEGIS GUARD", type: "Shield", speedTier: "FAST", chargeMult: 1.38, coolMult: 1.35, aim: false },
-      ra: { name: "Heavy Gatling", hp: 66, power: 38, acc: 89, style: "rifle", moveName: "GATLING STORM", type: "Ranged", speedTier: "SLOW", chargeMult: 0.80, coolMult: 0.75, aim: false },
+      hd: { name: "Horned Mortar", hp: 78, power: 40, acc: 88, style: "missile", moveName: "MORTAR SALVO", type: "Ranged", tacTag: "AIM / PIERCE", pierce: true, speedTier: "SLOW", chargeMult: 0.74, coolMult: 0.70, aim: true, maxAmmo: 2 },
+      la: { name: "Tower Buckler", hp: 70, power: 0, acc: 100, style: "shield", moveName: "AEGIS GUARD", type: "Shield", tacTag: "GUARD", guard: true, guardCharges: 2, speedTier: "FAST", chargeMult: 1.38, coolMult: 1.35, aim: false },
+      ra: { name: "Heavy Gatling", hp: 66, power: 36, acc: 89, style: "rifle", moveName: "GATLING STORM", type: "Ranged", tacTag: "SHOOT", speedTier: "SLOW", chargeMult: 0.80, coolMult: 0.75, aim: false },
       lg: { name: "Fortress Wheels", hp: 76, speed: 0.86, evade: 10, type: "Wheeled" },
     },
   },
   valkyr: {
     id: "valkyr",
     name: "Valkyr",
-    role: "Aerial Duelist",
-    tagline: "Graceful wing-frame striker with piercing precision lance thrusts.",
+    role: "Aerial Scout Duelist",
+    tagline: "Graceful wing-frame striker with tactical Scan radar & piercing lance thrusts.",
     starter: false,
-    accent: "#06b6d4",
+    accent: "#426FC1",
     parts: {
-      hd: { name: "Plume Sensor", hp: 52, power: 26, acc: 95, style: "laser", moveName: "SOLAR RAY", type: "Ranged", speedTier: "MED", chargeMult: 1.00, coolMult: 0.96, aim: true, maxAmmo: 3 },
-      la: { name: "Gale Lance", hp: 48, power: 29, acc: 93, style: "slash", moveName: "SKY PIERCE", type: "Melee", speedTier: "MED", chargeMult: 1.02, coolMult: 0.98, aim: true },
-      ra: { name: "Feather Guard", hp: 48, power: 21, acc: 95, style: "slash", moveName: "WING SWEEP", type: "Melee", speedTier: "FAST", chargeMult: 1.35, coolMult: 1.32, aim: false },
+      hd: { name: "Plume Sensor", hp: 52, power: 0, acc: 100, style: "scan", moveName: "TACTICAL SCAN", type: "Scan", tacTag: "SCAN", scan: true, speedTier: "FAST", chargeMult: 1.24, coolMult: 1.22, aim: false, maxAmmo: 3 },
+      la: { name: "Gale Lance", hp: 48, power: 31, acc: 93, style: "slash", moveName: "SKY PIERCE", type: "Melee", tacTag: "BERSERK", berserk: true, pierce: true, speedTier: "MED", chargeMult: 1.02, coolMult: 0.92, aim: true },
+      ra: { name: "Feather Guard", hp: 48, power: 21, acc: 95, style: "slash", moveName: "WING SWEEP", type: "Melee", tacTag: "STRIKE", speedTier: "FAST", chargeMult: 1.35, coolMult: 1.32, aim: false },
       lg: { name: "Aero Pinions", hp: 48, speed: 1.26, evade: 26, type: "Hover" },
     },
   },
@@ -62,27 +128,27 @@ export const ARCHETYPES = {
     id: "pincer",
     name: "Pincer",
     role: "Grappler",
-    tagline: "Crushing twin-claw chassis built for close-range armor breaks.",
+    tagline: "Crushing twin-claw chassis built for high-risk Berserk armor breaks.",
     starter: false,
-    accent: "#f97316",
+    accent: "#D99B25",
     parts: {
-      hd: { name: "Carapace Dome", hp: 58, power: 25, acc: 90, style: "bash", moveName: "SHELL RAM", type: "Melee", speedTier: "MED", chargeMult: 0.94, coolMult: 0.90, aim: false, maxAmmo: 3 },
-      la: { name: "Crush Claw", hp: 54, power: 32, acc: 89, style: "bash", moveName: "VISE CRUSH", type: "Melee", speedTier: "SLOW", chargeMult: 0.80, coolMult: 0.76, aim: true },
-      ra: { name: "Snap Pincer", hp: 52, power: 25, acc: 92, style: "slash", moveName: "SCISSOR SNAP", type: "Melee", speedTier: "FAST", chargeMult: 1.26, coolMult: 1.22, aim: false },
+      hd: { name: "Carapace Dome", hp: 58, power: 25, acc: 90, style: "bash", moveName: "SHELL RAM", type: "Melee", tacTag: "STRIKE", speedTier: "MED", chargeMult: 0.94, coolMult: 0.90, aim: false, maxAmmo: 3 },
+      la: { name: "Crush Claw", hp: 54, power: 34, acc: 89, style: "bash", moveName: "VISE CRUSH", type: "Melee", tacTag: "BERSERK", berserk: true, speedTier: "SLOW", chargeMult: 0.80, coolMult: 0.74, aim: true },
+      ra: { name: "Snap Pincer", hp: 52, power: 25, acc: 92, style: "slash", moveName: "SCISSOR SNAP", type: "Melee", tacTag: "STRIKE", speedTier: "FAST", chargeMult: 1.26, coolMult: 1.22, aim: false },
       lg: { name: "Crawler Struts", hp: 56, speed: 1.02, evade: 14, type: "Multi" },
     },
   },
   aries: {
     id: "aries",
     name: "Aries",
-    role: "Siege Ram",
-    tagline: "Horned shock-trooper combining heavy shield defense with siege fire.",
+    role: "Siege Guardian",
+    tagline: "Horned shock-trooper combining ally Guard interception with Berserk ram charges.",
     starter: false,
-    accent: "#9333ea",
+    accent: "#0B3B99",
     parts: {
-      hd: { name: "Ram Horns", hp: 64, power: 34, acc: 88, style: "bash", moveName: "HORN CHARGE", type: "Melee", speedTier: "SLOW", chargeMult: 0.78, coolMult: 0.74, aim: true, maxAmmo: 2 },
-      la: { name: "Ram Shield", hp: 60, power: 0, acc: 100, style: "shield", moveName: "IRON GUARD", type: "Shield", speedTier: "FAST", chargeMult: 1.30, coolMult: 1.28, aim: false },
-      ra: { name: "Pulse Cannon", hp: 56, power: 29, acc: 90, style: "rifle", moveName: "SIEGE SHOT", type: "Ranged", speedTier: "MED", chargeMult: 0.96, coolMult: 0.92, aim: false },
+      hd: { name: "Ram Horns", hp: 64, power: 36, acc: 88, style: "bash", moveName: "HORN CHARGE", type: "Melee", tacTag: "BERSERK", berserk: true, speedTier: "SLOW", chargeMult: 0.78, coolMult: 0.72, aim: true, maxAmmo: 2 },
+      la: { name: "Ram Shield", hp: 60, power: 0, acc: 100, style: "shield", moveName: "IRON GUARD", type: "Shield", tacTag: "GUARD", guard: true, guardCharges: 2, speedTier: "FAST", chargeMult: 1.30, coolMult: 1.28, aim: false },
+      ra: { name: "Pulse Cannon", hp: 56, power: 29, acc: 90, style: "rifle", moveName: "SIEGE SHOT", type: "Ranged", tacTag: "SHOOT", speedTier: "MED", chargeMult: 0.96, coolMult: 0.92, aim: false },
       lg: { name: "Hoof Boosters", hp: 60, speed: 1.04, evade: 15, type: "Heavy" },
     },
   },
@@ -90,13 +156,13 @@ export const ARCHETYPES = {
     id: "flare",
     name: "Flare",
     role: "Thermal Artillery",
-    tagline: "High-heat plasma barrage unit that melts through armor plating.",
+    tagline: "High-heat piercing plasma barrage unit that melts through armored squads.",
     starter: false,
-    accent: "#ef4444",
+    accent: "#DA3124",
     parts: {
-      hd: { name: "Solar Crown", hp: 56, power: 34, acc: 90, style: "laser", moveName: "NOVA BEAM", type: "Ranged", speedTier: "SLOW", chargeMult: 0.76, coolMult: 0.70, aim: true, maxAmmo: 2 },
-      la: { name: "Blaze Cannon", hp: 52, power: 32, acc: 89, style: "missile", moveName: "IGNITE VOLLEY", type: "Ranged", speedTier: "SLOW", chargeMult: 0.80, coolMult: 0.76, aim: false },
-      ra: { name: "Ember Repeater", hp: 50, power: 25, acc: 93, style: "rifle", moveName: "SCORCH BURST", type: "Ranged", speedTier: "FAST", chargeMult: 1.26, coolMult: 1.22, aim: false },
+      hd: { name: "Solar Crown", hp: 56, power: 34, acc: 90, style: "laser", moveName: "NOVA BEAM", type: "Ranged", tacTag: "AIM / PIERCE", pierce: true, speedTier: "SLOW", chargeMult: 0.76, coolMult: 0.70, aim: true, maxAmmo: 2 },
+      la: { name: "Blaze Cannon", hp: 52, power: 32, acc: 89, style: "missile", moveName: "IGNITE VOLLEY", type: "Ranged", tacTag: "PIERCE", pierce: true, speedTier: "SLOW", chargeMult: 0.80, coolMult: 0.76, aim: false },
+      ra: { name: "Ember Repeater", hp: 50, power: 25, acc: 93, style: "rifle", moveName: "SCORCH BURST", type: "Ranged", tacTag: "SHOOT", speedTier: "FAST", chargeMult: 1.26, coolMult: 1.22, aim: false },
       lg: { name: "Jet Skids", hp: 52, speed: 1.12, evade: 19, type: "Hover" },
     },
   },
@@ -104,13 +170,13 @@ export const ARCHETYPES = {
     id: "pulse_aid",
     name: "Pulse Aid",
     role: "Field Support",
-    tagline: "Nano-repair support droid that restores damaged teammate limbs.",
+    tagline: "Nano-repair & EMP disruptor droid that restores limbs and freezes enemies mid-track.",
     starter: false,
     accent: "#426FC1",
     parts: {
-      hd: { name: "Medic Halo", hp: 58, power: 28, acc: 100, style: "repair", moveName: "NANO MEND", type: "Repair", speedTier: "MED", chargeMult: 1.00, coolMult: 0.98, aim: false, maxAmmo: 3 },
-      la: { name: "Repair Emitter", hp: 52, power: 22, acc: 100, style: "repair", moveName: "PATCH PULSE", type: "Repair", speedTier: "FAST", chargeMult: 1.28, coolMult: 1.25, aim: false },
-      ra: { name: "Stun Rod", hp: 48, power: 21, acc: 94, style: "laser", moveName: "SPARK ZAP", type: "Ranged", speedTier: "FAST", chargeMult: 1.26, coolMult: 1.24, aim: true },
+      hd: { name: "Medic Halo", hp: 58, power: 30, acc: 100, style: "repair", moveName: "NANO MEND", type: "Repair", tacTag: "REPAIR", repair: true, speedTier: "MED", chargeMult: 1.00, coolMult: 0.98, aim: false, maxAmmo: 3 },
+      la: { name: "Repair Emitter", hp: 52, power: 24, acc: 100, style: "repair", moveName: "PATCH PULSE", type: "Repair", tacTag: "REPAIR", repair: true, speedTier: "FAST", chargeMult: 1.28, coolMult: 1.25, aim: false },
+      ra: { name: "Stun Rod", hp: 48, power: 19, acc: 95, style: "laser", moveName: "EMP ZAP", type: "EMP", tacTag: "EMP / STUN", emp: true, stunDur: 3.5, speedTier: "FAST", chargeMult: 1.26, coolMult: 1.24, aim: true },
       lg: { name: "Glide Rollers", hp: 54, speed: 1.14, evade: 20, type: "Hover" },
     },
   },
@@ -149,6 +215,7 @@ export const INTRO_CUTSCENE_BEATS = [
 export const COLOSSEUM_ROUNDS = [
   {
     round: 1,
+    terrain: "COLOSSEUM",
     title: "Round 1 — Quarterfinal",
     opponentName: "Scout Lena",
     portrait: "bob",
@@ -166,6 +233,7 @@ export const COLOSSEUM_ROUNDS = [
   },
   {
     round: 2,
+    terrain: "STREET",
     title: "Round 2 — Semifinal",
     opponentName: "Heavy Ace Bram",
     portrait: "goggles",
@@ -183,6 +251,7 @@ export const COLOSSEUM_ROUNDS = [
   },
   {
     round: 3,
+    terrain: "CYBER",
     title: "Round 3 — Colosseum Final (3v3)",
     opponentName: "Champion Vance",
     portrait: "hood",
@@ -210,87 +279,69 @@ function makeGrid(w, h, fill) {
 }
 
 export function createStarterTownMap() {
+  // 24x18 tiles (384x288 world units, exact 4:3 match with town_bg.png 768x576)
   const width = 24;
-  const height = 16;
+  const height = 18;
   const ground = makeGrid(width, height, "grass");
   const objects = makeGrid(width, height, "");
+  const collision = makeGrid(width, height, 0);
 
-  const fill = (x0, y0, w, h, tile) => {
-    for (let y = y0; y < y0 + h; y++) {
-      for (let x = x0; x < x0 + w; x++) {
-        if (x >= 0 && y >= 0 && x < width && y < height) ground[y][x] = tile;
+  const blockRect = (x0, y0, x1, y1) => {
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        if (x >= 0 && y >= 0 && x < width && y < height) collision[y][x] = 1;
       }
     }
   };
 
-  const flowers = [
-    [2, 6], [6, 5], [7, 5], [15, 3], [17, 5], [22, 4],
-    [4, 10], [7, 11], [9, 13], [14, 11], [15, 13], [20, 10], [6, 14], [18, 14],
-  ];
-  for (const [x, y] of flowers) ground[y][x] = "grass_flower";
+  // Top-left & upper border trees
+  blockRect(0, 0, 1, 2);
+  blockRect(6, 0, 7, 1);
+  // Maya's / Dr. Lin's Robotics Lab (x 1..6, y 0..5) — doorway open at x 3..4, y 5
+  blockRect(1, 0, 6, 4);
+  blockRect(1, 5, 2, 5);
+  blockRect(5, 5, 6, 5);
 
-  fill(1, 10, 3, 3, "water");
-  fill(10, 0, 3, 16, "cobble");
-  fill(0, 7, 24, 3, "cobble");
-  fill(8, 6, 7, 5, "cobble");
-  fill(3, 5, 2, 2, "cobble");
-  fill(19, 5, 2, 2, "cobble");
+  // Colosseum Entrance Arch pillars (x 8..9 and x 13..14, y 0..4) — arch road open at x 10..12
+  blockRect(8, 0, 9, 4);
+  blockRect(13, 0, 14, 4);
+  // Top border trees between Colosseum & House and far upper-right
+  blockRect(15, 0, 17, 1);
+  blockRect(22, 0, 23, 2);
 
-  ground[0][10] = "arena_sand";
-  ground[0][11] = "arena_sand";
-  ground[0][12] = "arena_sand";
+  // Hero's 2-Story House (x 16..22, y 0..5) — doorway open at x 19..20, y 5
+  blockRect(17, 0, 22, 4);
+  blockRect(17, 5, 18, 5);
+  blockRect(21, 5, 22, 5);
 
-  objects[0][10] = "arena_arch";
-  objects[2][2] = "lab_building";
-  objects[2][18] = "town_house";
+  // Upper street furniture: lamps, benches, signpost, garden tree
+  blockRect(0, 5, 0, 6);    // West street lamp
+  blockRect(1, 6, 2, 6);    // West bench
+  blockRect(7, 5, 7, 6);    // Town signpost
+  blockRect(9, 6, 9, 6);    // Plaza NW lamp
+  blockRect(13, 6, 13, 6);  // Plaza NE lamp
+  blockRect(14, 5, 15, 6);  // Garden tree east of plaza
+  blockRect(21, 6, 22, 6);  // East bench
+  blockRect(23, 5, 23, 6);  // East street lamp
 
-  objects[0][0] = "tree";
-  objects[0][14] = "tree";
-  objects[0][22] = "tree";
-  objects[11][5] = "tree";
-  objects[11][19] = "tree";
-  objects[11][22] = "tree";
-  objects[13][0] = "tree";
-  objects[14][21] = "tree";
+  // Lower-left walled garden & sparkling pond
+  blockRect(0, 10, 9, 10);  // North garden wall
+  blockRect(9, 10, 9, 17);  // East garden wall bordering south avenue
+  blockRect(0, 10, 1, 17);  // West trees & edge
+  blockRect(2, 12, 7, 15);  // Sparkling pond
+  blockRect(0, 16, 9, 17);  // South garden wall
 
-  objects[11][16] = "fountain";
-
-  for (const x of [6, 7, 8, 9]) objects[2][x] = "brick_wall";
-  for (const x of [13, 14, 15, 16, 17]) objects[2][x] = "brick_wall";
-  for (const x of [3, 4, 5, 6, 7, 8]) objects[13][x] = "brick_wall";
-  for (const x of [14, 15, 16, 17, 18, 19]) objects[13][x] = "brick_wall";
-
-  objects[4][14] = "bench";
-  objects[4][8] = "lamp";
-  objects[10][14] = "lamp";
-  objects[6][7] = "sign";
-  objects[4][1] = "bush";
-  objects[4][6] = "bush";
-  objects[4][22] = "bush";
-  objects[10][4] = "bush";
-  objects[10][18] = "bush";
-
-  const collision = makeGrid(width, height, 0);
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      if (GROUND_BY_ID[ground[y][x]]?.solid) collision[y][x] = 1;
-    }
-  }
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const objId = objects[y][x];
-      if (!objId) continue;
-      const meta = OBJECT_BY_ID[objId];
-      if (!meta) continue;
-      for (let dy = 0; dy < meta.h; dy++) {
-        for (let dx = 0; dx < meta.w; dx++) {
-          if (meta.solidMask?.[dy]?.[dx] && y + dy < height && x + dx < width) {
-            collision[y + dy][x + dx] = 1;
-          }
-        }
-      }
-    }
-  }
+  // Lower-right walled courtyard & stone fountain (open archway path at x 13, y 13)
+  blockRect(13, 10, 23, 10); // North courtyard wall
+  blockRect(13, 10, 13, 12); // West courtyard wall (north segment)
+  blockRect(13, 14, 13, 17); // West courtyard wall (south segment)
+  blockRect(14, 10, 15, 11); // Courtyard NW tree
+  blockRect(17, 11, 19, 11); // Courtyard bench
+  blockRect(17, 12, 19, 14); // Ornate stone fountain basin
+  blockRect(21, 10, 23, 12); // Courtyard east tree
+  blockRect(21, 14, 23, 17); // Courtyard SE tree
+  blockRect(14, 14, 15, 15); // Courtyard SW tree
+  blockRect(13, 16, 23, 17); // South courtyard wall
 
   return { width, height, ground, objects, collision };
 }
@@ -327,18 +378,18 @@ export const INDOOR_MAPS = {
     bgKey: "lab",
     w: 384,
     h: 288,
-    walkBounds: { minX: 38, maxX: 346, minY: 74, maxY: 254 },
+    walkBounds: { minX: 38, maxX: 346, minY: 82, maxY: 256 },
     obstacles: [
-      { x: 78, y: 104, w: 48, h: 48 },   // Left pedestal (Crosser)
-      { x: 168, y: 104, w: 48, h: 48 },  // Center pedestal (Zeta)
-      { x: 258, y: 104, w: 48, h: 48 },  // Right pedestal (Grave)
+      { x: 88, y: 128, w: 46, h: 48 },   // Left pedestal (Crosser)
+      { x: 167, y: 128, w: 46, h: 48 },  // Center pedestal (Zeta)
+      { x: 250, y: 128, w: 46, h: 48 },  // Right pedestal (Grave)
     ],
     spawn: { x: 192, y: 226, dir: "up" },
     exitZone: { x: 166, y: 238, w: 52, h: 28 },
     pedestals: [
-      { starterId: "crosser", x: 102, y: 126 },
-      { starterId: "zeta", x: 192, y: 126 },
-      { starterId: "grave", x: 282, y: 126 },
+      { starterId: "crosser", x: 111, y: 146 },
+      { starterId: "zeta", x: 190, y: 146 },
+      { starterId: "grave", x: 273, y: 146 },
     ],
     mayaPos: { x: 192, y: 84 },
   },

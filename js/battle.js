@@ -5,7 +5,7 @@
 // 4. AIM parts pick enemy bot + target part (with ARMOR GUARD Head-snipe nerf while arms are intact)
 // 5. Cooldown vulnerability (0% evade +25% dmg), limited Head ammo, real Repair & Shield roles!
 
-import { ARCHETYPES, getPartStats } from "./data.js";
+import { ARCHETYPES, TERRAINS, getPartStats, getTerrainBonus } from "./data.js";
 
 const PIXEL_FONT = '"Silkscreen", "Pixelify Sans", "Courier New", monospace';
 
@@ -42,7 +42,7 @@ function clamp01(v) {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
-function makeCombatant(def, side, lane, idx) {
+function makeCombatant(def, side, lane, idx, terrainId = "MEADOW", isLeader = false) {
   const parts = { ...def.parts };
   const scale = def.scale || 1.0;
   const hd = getPartStats(parts.hd, "hd");
@@ -50,13 +50,18 @@ function makeCombatant(def, side, lane, idx) {
   const ra = getPartStats(parts.ra, "ra");
   const lg = getPartStats(parts.lg, "lg");
   const maxHeadAmmo = hd.maxAmmo || 3;
+  const legType = lg.type || "Biped";
+  const terrainMod = getTerrainBonus(terrainId, legType);
 
   return {
     id: `${side}-${idx}`,
     name: def.name || ARCHETYPES[parts.hd]?.name || "X Droid",
     side, // "player" | "enemy"
     lane, // 0, 1, 2
+    isLeader: Boolean(def.isLeader ?? isLeader),
     parts,
+    legType,
+    terrainMod,
     hp: {
       hd: Math.round(hd.hp * scale),
       ra: Math.round(ra.hp * scale),
@@ -71,15 +76,20 @@ function makeCombatant(def, side, lane, idx) {
     },
     broken: { hd: false, ra: false, la: false, lg: false },
     ko: false,
-    progress: 0.0, // 0.0 = START line, 1.0 = CENTER ACTION LINE
+    progress: 0.0, // 0.0 = COMMAND line, 1.0 = CENTER ACTION LINE
     state: "ready", // "ready" | "advance" | "cooldown"
-    baseSpeed: lg.speed * (side === "player" ? 0.27 : 0.25),
+    baseSpeed: lg.speed * terrainMod.spd * (side === "player" ? 0.27 : 0.25),
     coolMult: 1.0,
     queuedAction: null, // { slot, targetId, aimSlot, partStats }
     headAmmo: maxHeadAmmo,
     maxHeadAmmo,
     guardActive: false,
+    guardCharges: 0,
+    guardSlot: null,
     shieldBannerTime: 0,
+    berserkCooldown: false,
+    empTimer: 0,
+    scanBannerTime: 0,
     overdrive: 0,
     chargeAuraTime: 0,
     chargeBannerTime: 0,
@@ -102,15 +112,32 @@ export class BattleEngine {
     this.playerPortrait = config.playerPortrait || "cap";
     this.enemyPortrait = config.enemyPortrait || "spiky";
     this.enemyTamerName = config.enemyTamerName || "Rival Kai";
+    this.terrainId = config.terrain && TERRAINS[config.terrain] ? config.terrain : "MEADOW";
+    this.terrain = TERRAINS[this.terrainId];
 
     const lanesForCount = (n) => (n === 1 ? [1] : n === 2 ? [0, 2] : [0, 1, 2]);
     const pLanes = lanesForCount(config.playerTeam.length);
     const eLanes = lanesForCount(config.enemyTeam.length);
 
+    const enemyLeaderIdx =
+      config.enemyTeam.findIndex((d) => d.isLeader) >= 0
+        ? config.enemyTeam.findIndex((d) => d.isLeader)
+        : config.enemyTeam.length > 1
+        ? Math.floor(Math.random() * config.enemyTeam.length)
+        : 0;
+
     this.droids = [
-      ...config.playerTeam.map((d, i) => makeCombatant(d, "player", pLanes[i], i)),
-      ...config.enemyTeam.map((d, i) => makeCombatant(d, "enemy", eLanes[i], i)),
+      ...config.playerTeam.map((d, i) => makeCombatant(d, "player", pLanes[i], i, this.terrainId, i === 0)),
+      ...config.enemyTeam.map((d, i) => makeCombatant(d, "enemy", eLanes[i], i, this.terrainId, i === enemyLeaderIdx)),
     ];
+
+    this.enemyLeaderRevealed = config.enemyTeam.length <= 1;
+    this.teamScanBuff = { player: 0, enemy: 0 };
+    this.gbaLog = {
+      speaker: "CROSSBATTLE",
+      text: `TERRAIN: ${this.terrain.label}! ${this.terrain.desc}.`,
+    };
+    this.cb.onCombatLog?.(this.gbaLog.speaker, this.gbaLog.text, this.terrain.label);
 
     this.timeLeft = 300.0; // 05:00 countdown (ticks ONLY during "running"!)
     this.phase = "running"; // "running" | "choose" | "callout" | "wipe_in" | "attack_anim" | "pan" | "impact" | "wipe_out" | "time_up" | "ended"
@@ -139,6 +166,31 @@ export class BattleEngine {
 
   getDroidById(id) {
     return this.droids.find((d) => d.id === id);
+  }
+
+  getLeader(side) {
+    return this.droids.find((d) => d.side === side && d.isLeader) || this.droids.find((d) => d.side === side);
+  }
+
+  setGbaLog(text, speaker = "CROSSBATTLE") {
+    this.gbaLog = { speaker, text };
+    this.cb.onCombatLog?.(speaker, text, this.terrain.label);
+  }
+
+  revealEnemyLeader(source = "analyse") {
+    const leader = this.getLeader("enemy");
+    if (!leader) return leader;
+    const wasHidden = !this.enemyLeaderRevealed;
+    this.enemyLeaderRevealed = true;
+    if (wasHidden) {
+      this.setGbaLog(
+        source === "scan"
+          ? `TACTICAL SCAN locked! Enemy LEADER is ${leader.name.toUpperCase()} — destroy its HEAD to win!`
+          : `ANALYSE complete! Enemy LEADER revealed: ${leader.name.toUpperCase()}!`,
+        source === "scan" ? "TACTICAL SCAN" : "ANALYSE"
+      );
+    }
+    return leader;
   }
 
   getUsableSlots(droid) {
@@ -200,6 +252,10 @@ export class BattleEngine {
         return;
       }
 
+      // Tick team SCAN buffs
+      if (this.teamScanBuff.player > 0) this.teamScanBuff.player = Math.max(0, this.teamScanBuff.player - dt);
+      if (this.teamScanBuff.enemy > 0) this.teamScanBuff.enemy = Math.max(0, this.teamScanBuff.enemy - dt);
+
       // Update running-field dust puffs
       for (let i = this.fieldDust.length - 1; i >= 0; i--) {
         const p = this.fieldDust[i];
@@ -210,9 +266,14 @@ export class BattleEngine {
       for (const d of this.droids) {
         if (d.ko) continue;
         if (d.shieldBannerTime > 0) d.shieldBannerTime = Math.max(0, d.shieldBannerTime - dt);
+        if (d.scanBannerTime > 0) d.scanBannerTime = Math.max(0, d.scanBannerTime - dt);
         if (d.chargeAuraTime > 0) d.chargeAuraTime = Math.max(0, d.chargeAuraTime - dt);
         if (d.chargeBannerTime > 0) d.chargeBannerTime = Math.max(0, d.chargeBannerTime - dt);
         d.sparkPhase += dt * 4.5;
+        if (d.empTimer > 0) {
+          d.empTimer = Math.max(0, d.empTimer - dt);
+          continue; // Frozen on track while EMP-stunned!
+        }
         if (d.state === "ready") continue;
 
         const legMult = d.broken.lg ? 0.55 : 1.0;
@@ -293,6 +354,7 @@ export class BattleEngine {
           if (d.progress <= 0.0) {
             d.progress = 0.0;
             d.state = "ready";
+            d.berserkCooldown = false;
             d.lastRunFrame = -1;
             if (d.isPlayerControlled) {
               this.openCommandFor(d);
@@ -322,7 +384,20 @@ export class BattleEngine {
       if (this.phaseTime >= 0.11 * Math.max(0.75, p)) {
         this.phase = "attack_anim";
         this.phaseTime = 0;
-        const st = this.pendingAction.partStats.style;
+        const { attacker, partStats } = this.pendingAction;
+        const moveLbl = (partStats.moveName || partStats.name || "STRIKE").toUpperCase();
+        const tagNote = partStats.isOverdrive
+          ? " [OVERDRIVE]"
+          : partStats.berserk
+          ? " [BERSERK]"
+          : partStats.pierce
+          ? " [PIERCE]"
+          : partStats.emp
+          ? " [EMP]"
+          : "";
+        const verb = partStats.type === "Repair" ? "activates" : partStats.style === "slash" || partStats.style === "bash" ? "charges" : "fires";
+        this.setGbaLog(`${attacker.name.toUpperCase()} ${verb} ${moveLbl}!${tagNote}`, attacker.name.toUpperCase());
+        const st = partStats.style;
         this.cb.onSfx?.(st === "slash" || st === "bash" ? "slash" : st === "repair" ? "heal" : "whoosh");
       }
       return;
@@ -383,6 +458,10 @@ export class BattleEngine {
     }
     this.phase = "choose";
     this.phaseTime = 0;
+    this.setGbaLog(
+      `${droid.name.toUpperCase()} ready at COMMAND! (${droid.legType} Grade ${droid.terrainMod.grade}) Choose ATTACK, CHARGE, or ANALYSE.`,
+      droid.name.toUpperCase()
+    );
     this.cb.onSfx?.("reticle");
     this.cb.onShowCommand?.(droid, foes, allies, this.selectedTargetId);
   }
@@ -408,7 +487,7 @@ export class BattleEngine {
         return ra - rb;
       });
       target = injured[0] || droid;
-    } else if (partStats.type === "Shield") {
+    } else if (partStats.type === "Shield" || partStats.type === "Scan" || partStats.scan) {
       target = droid;
     } else if (partStats.aim) {
       // Smart AI: if enemy still has arms intact, prefer aiming at LA/RA/LG rather than guarded HD
@@ -440,7 +519,7 @@ export class BattleEngine {
     const partStats = getPartStats(droid.parts[slot], slot);
     let resolvedTargetId = targetId || this.selectedTargetId;
 
-    if (partStats.type === "Shield") {
+    if (partStats.type === "Shield" || partStats.type === "Scan" || partStats.scan) {
       resolvedTargetId = droid.id;
     } else if (partStats.type === "Repair") {
       const ally = this.getDroidById(resolvedTargetId);
@@ -457,7 +536,7 @@ export class BattleEngine {
       }
     }
 
-    const resolvedAim = partStats.aim && partStats.type !== "Repair" && partStats.type !== "Shield" ? aimSlot : null;
+    const resolvedAim = partStats.aim && partStats.type !== "Repair" && partStats.type !== "Shield" && partStats.type !== "Scan" && !partStats.scan ? aimSlot : null;
     droid.queuedAction = {
       slot,
       targetId: resolvedTargetId,
@@ -576,19 +655,56 @@ export class BattleEngine {
       droid.queuedAction = null;
       droid.state = "cooldown";
       this.activeAttacker = null;
+      this.setGbaLog(
+        droid.overdrive >= 100
+          ? `${droid.name.toUpperCase()} reaches 100% OVERDRIVE! X-Core Strike unlocked!`
+          : `${droid.name.toUpperCase()} charges X-Core! Overdrive at ${droid.overdrive}%.`,
+        droid.name.toUpperCase()
+      );
       this.cb.onSfx?.("heal");
       return;
     }
 
-    // SHIELD: Instant tactical Guard Stance on the field, then fast cooldown back!
-    if (partStats.type === "Shield") {
+    // GUARD / SHIELD: Tactical Guard Stance intercepts incoming attacks aimed at allies!
+    if (partStats.type === "Shield" || partStats.guard) {
       droid.guardActive = true;
-      droid.shieldBannerTime = 0.95;
+      droid.guardCharges = partStats.guardCharges || 2;
+      droid.guardSlot = slot;
+      droid.shieldBannerTime = 1.15;
       droid.coolMult = partStats.coolMult || 1.3;
       droid.queuedAction = null;
       droid.state = "cooldown";
       this.activeAttacker = null;
+      this.setGbaLog(
+        `${droid.name.toUpperCase()} raises ${(partStats.moveName || partStats.name).toUpperCase()}! Ready to intercept ${droid.guardCharges} ally hits.`,
+        droid.name.toUpperCase()
+      );
       this.cb.onSfx?.("snap");
+      return;
+    }
+
+    // TACTICAL SCAN: Boosts team accuracy & reveals the Enemy Hidden Leader!
+    if (partStats.type === "Scan" || partStats.scan) {
+      if (slot === "hd" && droid.headAmmo > 0) droid.headAmmo = Math.max(0, droid.headAmmo - 1);
+      this.teamScanBuff[droid.side] = 15.0;
+      droid.scanBannerTime = 1.25;
+      droid.coolMult = partStats.coolMult || 1.22;
+      droid.queuedAction = null;
+      droid.state = "cooldown";
+      this.activeAttacker = null;
+      if (droid.side === "player") {
+        const hadHidden = !this.enemyLeaderRevealed;
+        const leader = this.revealEnemyLeader("scan");
+        if (!hadHidden) {
+          this.setGbaLog(
+            `${droid.name.toUpperCase()} runs TACTICAL SCAN! Team ACC boosted vs ${leader ? leader.name.toUpperCase() : "enemy squad"}!`,
+            droid.name.toUpperCase()
+          );
+        }
+      } else {
+        this.setGbaLog(`${droid.name.toUpperCase()} runs TACTICAL SCAN! Enemy squad ACC boosted!`, droid.name.toUpperCase());
+      }
+      this.cb.onSfx?.("reticle");
       return;
     }
 
@@ -633,16 +749,17 @@ export class BattleEngine {
   }
 
   applyImpact() {
-    const { attacker, target, aimSlot, partStats } = this.pendingAction;
+    const { attacker, aimSlot, partStats } = this.pendingAction;
+    let target = this.pendingAction.target;
     this.partBreakTriggered = false;
-    const preBroken = { ...target.broken };
-    const prevHpMap = { ...target.hp };
+    const slotLabels = { hd: "HEAD", la: "L-ARM", ra: "R-ARM", lg: "LEGS" };
 
-    // 1. REAL REPAIR ROLE (Pulse Aid) — heals most damaged intact limb(s) & fills green tube HP bars!
+    // 1. REAL REPAIR ROLE (Pulse Aid) — heals most damaged intact limb(s)
     if (partStats.type === "Repair") {
+      const preBroken = { ...target.broken };
+      const prevHpMap = { ...target.hp };
       const healAmount = Math.round(partStats.power * 1.15);
       const intactSlots = ["hd", "la", "ra", "lg"].filter((s) => !target.broken[s]);
-      // Sort by most missing HP first
       intactSlots.sort((a, b) => (target.maxHp[b] - target.hp[b]) - (target.maxHp[a] - target.hp[a]));
       const chosen = intactSlots[0] || "hd";
       let remaining = healAmount;
@@ -656,16 +773,13 @@ export class BattleEngine {
         remaining -= add;
         totalHealed += add;
       }
-      if (totalHealed === 0) {
-        // Already at full HP — still show crisp pulse
-        totalHealed = 0;
-      }
       this.impactResult = {
         callout: totalHealed > 0 ? "NANO REPAIR!" : "ARMOR FULL!",
         calloutColor: "#FCC43C",
         damage: totalHealed > 0 ? `+${totalHealed}` : "MAX",
         dmgColor: "#426FC1",
         hitSlot: chosen,
+        pierceSlot: null,
         brokeLimb: false,
         coreOverload: false,
         preBroken,
@@ -674,16 +788,60 @@ export class BattleEngine {
         evaded: false,
         isRepair: true,
       };
+      this.setGbaLog(
+        totalHealed > 0
+          ? `${target.name.toUpperCase()}'s armor repaired by +${totalHealed} HP!`
+          : `${target.name.toUpperCase()}'s armor is already at full integrity!`,
+        "REPAIR"
+      );
       this.cb.onSfx?.("heal");
       if (totalHealed > 0) this.cb.onHpDrain?.(420);
       return;
     }
 
-    // 2. DETERMINE TARGET PART (AIM vs RANDOM HIT)
+    // 2. GUARD / INTERCEPT CHECK — Ally tank with GUARD active jumps in front!
+    let guardIntercepted = false;
+    let shieldBlocked = false;
+    let originalTargetName = target.name;
+    let guardMoveName = "GUARD";
+
+    const canGuard = (d) =>
+      !d.ko &&
+      d.guardActive &&
+      d.guardCharges > 0 &&
+      d.guardSlot &&
+      !d.broken[d.guardSlot];
+
+    let guardian = null;
+    if (canGuard(target)) {
+      guardian = target;
+    } else {
+      guardian = this.droids.find((d) => d.side === target.side && d.id !== target.id && canGuard(d)) || null;
+    }
+
+    if (guardian) {
+      const gStats = getPartStats(guardian.parts[guardian.guardSlot], guardian.guardSlot);
+      guardMoveName = (gStats.moveName || gStats.name || "AEGIS GUARD").toUpperCase();
+      if (guardian.id !== target.id) {
+        guardIntercepted = true;
+        target = guardian;
+        this.pendingAction.target = guardian;
+      }
+      shieldBlocked = true;
+      guardian.guardCharges = Math.max(0, guardian.guardCharges - 1);
+      if (guardian.guardCharges <= 0) guardian.guardActive = false;
+    }
+
+    const preBroken = { ...target.broken };
+    const prevHpMap = { ...target.hp };
+
+    // 3. DETERMINE TARGET PART (GUARD ARM vs AIM vs RANDOM HIT)
     const intactLimbs = ["la", "ra", "lg"].filter((s) => !target.broken[s]);
     let hitSlot = "hd";
-    const isAimed = Boolean(aimSlot && !target.broken[aimSlot]);
-    if (isAimed) {
+    const isAimed = Boolean(!shieldBlocked && aimSlot && !target.broken[aimSlot]);
+    if (shieldBlocked && guardian?.guardSlot && !target.broken[guardian.guardSlot]) {
+      hitSlot = guardian.guardSlot;
+    } else if (isAimed) {
       hitSlot = aimSlot;
     } else {
       const limbChance =
@@ -695,25 +853,31 @@ export class BattleEngine {
       }
     }
 
-    // 3. COOLDOWN VULNERABILITY + HEAD-SNIPE NERF (ARMOR GUARD)
+    // 4. COOLDOWN & BERSERK VULNERABILITY + TERRAIN EVADE + SCAN BUFF + HEAD-SNIPE NERF
     const targetInCooldown = target.state === "cooldown";
+    const targetBerserkVuln = Boolean(target.berserkCooldown);
     const isAimedHead = isAimed && hitSlot === "hd";
     const headGuarded = isAimedHead && this.isHeadGuarded(target);
 
     const legStats = getPartStats(target.parts.lg, "lg");
-    let evadeChance = target.broken.lg ? 0.04 : (legStats.evade || 14) / 150;
+    const terrainEva = target.terrainMod?.eva || 0;
+    let evadeChance = target.broken.lg ? 0.03 : Math.max(0.03, ((legStats.evade || 14) + terrainEva) / 148);
     evadeChance *= 0.65;
-    if (headGuarded) evadeChance += 0.20; // +20% bonus evade when trying to snipe a guarded Head!
-    if (targetInCooldown || partStats.isOverdrive) evadeChance = 0; // Vulnerable during cooldown or Overdrive: CANNOT dodge!
+    if (this.teamScanBuff[attacker.side] > 0) evadeChance *= 0.52;
+    if (headGuarded) evadeChance += 0.20;
+    if (targetInCooldown || targetBerserkVuln || shieldBlocked || partStats.isOverdrive || target.empTimer > 0) {
+      evadeChance = 0; // 0% EVADE during Cooldown, Berserk Cooldown, EMP Stun, Guard Block, or Overdrive!
+    }
 
     const evaded = Math.random() < evadeChance;
     if (evaded) {
       this.impactResult = {
-        callout: headGuarded ? "HEAD GUARDED!" : "DODGE!",
-        calloutColor: "#38bdf8",
+        callout: headGuarded ? "HEAD GUARDED!" : "EVADE!",
+        calloutColor: "#426FC1",
         damage: "MISS",
-        dmgColor: "#93c5fd",
+        dmgColor: "#E2DBC8",
         hitSlot,
+        pierceSlot: null,
         brokeLimb: false,
         coreOverload: false,
         preBroken,
@@ -722,42 +886,40 @@ export class BattleEngine {
         evaded: true,
         isRepair: false,
       };
+      this.setGbaLog(
+        headGuarded
+          ? `${target.name.toUpperCase()} deflects the Head snipe — break its arms first!`
+          : `${target.name.toUpperCase()} evades the attack! (${target.legType} Grade ${target.terrainMod.grade})`,
+        "EVADE"
+      );
       this.cb.onSfx?.("miss");
       return;
     }
 
-    const critChance =
+    // 5. DAMAGE CALCULATION (BERSERK +35% & HIGH CRIT, COOLDOWN +25%, GUARD -50%)
+    let critChance =
       attacker.side === "enemy"
-        ? (this.isRivalTutorial ? 0.12 : 0.20)
-        : (headGuarded ? 0.05 : 0.28);
-    const isCrit = Math.random() < critChance;
-    let dmg = partStats.power * (isCrit ? 1.48 : 1.04) + (Math.random() * 4 - 2);
+        ? (this.isRivalTutorial ? 0.12 : 0.18)
+        : (headGuarded ? 0.05 : 0.24);
+    if (partStats.berserk) critChance += 0.22;
+    if (this.teamScanBuff[attacker.side] > 0) critChance += 0.10;
+    const isCrit = Math.random() < Math.min(0.65, critChance);
 
-    // Cooldown vulnerability: +25% bonus damage!
-    if (targetInCooldown) {
-      dmg *= 1.25;
-    }
+    let dmg = partStats.power * (isCrit ? 1.46 : 1.04) + (Math.random() * 4 - 2);
+    if (partStats.berserk) dmg *= 1.35; // Berserk massive power bonus!
+    if (targetBerserkVuln) dmg *= 1.35; // Punish Berserk vulnerability!
+    else if (targetInCooldown) dmg *= 1.25; // Cooldown vulnerability!
+    if (headGuarded) dmg *= 0.50;
+    if (shieldBlocked) dmg *= 0.50;
 
-    // HEAD-SNIPE NERF (ARMOR GUARD): 50% reduced damage while any arm is still intact!
-    if (headGuarded) {
-      dmg *= 0.50;
-    }
-
-    // ACTIVE SHIELD BLOCK: halves incoming hit & prevents part break!
-    let shieldBlocked = false;
-    if (target.guardActive) {
-      target.guardActive = false;
-      shieldBlocked = true;
-      dmg *= 0.50;
-    }
-
-    dmg = Math.max(6, Math.round(dmg));
+    const rawDmg = Math.max(6, Math.round(dmg));
+    let appliedDmg = rawDmg;
 
     const prevHp = target.hp[hitSlot];
-    let newHp = Math.max(0, prevHp - dmg);
+    let newHp = Math.max(0, prevHp - appliedDmg);
     if (shieldBlocked && prevHp > 0 && newHp === 0) {
-      newHp = 1; // Shield prevents part-break on the blocked hit!
-      dmg = Math.max(1, prevHp - 1);
+      newHp = 1; // Guard stance absorbs fatal blow on the shield arm!
+      appliedDmg = Math.max(1, prevHp - 1);
     }
     target.hp[hitSlot] = newHp;
 
@@ -765,25 +927,34 @@ export class BattleEngine {
     let coreOverload = false;
     const flyingParts = [];
 
+    const trajectories = {
+      hd: { vx: 0.35, vy: -1.15, spin: 9.5, delay: 0.0 },
+      la: { vx: 0.85, vy: -0.92, spin: 12.0, delay: 0.06 },
+      ra: { vx: -0.65, vy: -0.88, spin: -11.0, delay: 0.12 },
+      lg: { vx: 0.45, vy: -0.58, spin: 7.5, delay: 0.18 },
+    };
+
+    const triggerCoreOverload = () => {
+      coreOverload = true;
+      target.ko = true;
+      if (target.side === "enemy" && target.isLeader) {
+        this.enemyLeaderRevealed = true;
+      }
+      for (const s of ["hd", "ra", "la", "lg"]) {
+        if (!preBroken[s] && !flyingParts.some((fp) => fp.slot === s)) {
+          flyingParts.push({ slot: s, arch: target.parts[s], ...trajectories[s] });
+        }
+        target.hp[s] = 0;
+        target.broken[s] = true;
+      }
+    };
+
     if (brokeLimb) {
       target.broken[hitSlot] = true;
+      if (target.guardSlot === hitSlot) target.guardActive = false;
       this.partBreakTriggered = true;
       if (hitSlot === "hd") {
-        coreOverload = true;
-        target.ko = true;
-        const trajectories = {
-          hd: { vx: 0.35, vy: -1.15, spin: 9.5, delay: 0.0 },
-          la: { vx: 0.85, vy: -0.92, spin: 12.0, delay: 0.06 },
-          ra: { vx: -0.65, vy: -0.88, spin: -11.0, delay: 0.12 },
-          lg: { vx: 0.45, vy: -0.58, spin: 7.5, delay: 0.18 },
-        };
-        for (const s of ["hd", "ra", "la", "lg"]) {
-          if (!preBroken[s]) {
-            flyingParts.push({ slot: s, arch: target.parts[s], ...trajectories[s] });
-          }
-          target.hp[s] = 0;
-          target.broken[s] = true;
-        }
+        triggerCoreOverload();
       } else {
         flyingParts.push({
           slot: hitSlot,
@@ -796,6 +967,42 @@ export class BattleEngine {
       }
     }
 
+    // 6. PIERCE OVERFLOW — remaining damage spills into next intact limb, then HEAD!
+    let pierceSlot = null;
+    let pierceDmg = 0;
+    let pierceBroke = false;
+    if (partStats.pierce && brokeLimb && !coreOverload && rawDmg > prevHp) {
+      const overflow = rawDmg - prevHp;
+      const nextLimbs = ["la", "ra", "lg"].filter((s) => s !== hitSlot && !target.broken[s] && target.hp[s] > 0);
+      pierceSlot = nextLimbs.length > 0 ? nextLimbs[0] : (!target.broken.hd && target.hp.hd > 0 ? "hd" : null);
+      if (pierceSlot && overflow > 0) {
+        const pPrev = target.hp[pierceSlot];
+        pierceDmg = overflow;
+        target.hp[pierceSlot] = Math.max(0, pPrev - overflow);
+        if (pPrev > 0 && target.hp[pierceSlot] === 0) {
+          pierceBroke = true;
+          target.broken[pierceSlot] = true;
+          if (pierceSlot === "hd") {
+            triggerCoreOverload();
+          } else {
+            flyingParts.push({
+              slot: pierceSlot,
+              arch: target.parts[pierceSlot],
+              ...trajectories[pierceSlot],
+            });
+          }
+        }
+      }
+    }
+
+    // 7. EMP / STUN DISRUPTION
+    let appliedEmp = false;
+    if (partStats.emp && !target.ko) {
+      target.empTimer = Math.max(target.empTimer, partStats.stunDur || 3.5);
+      target.progress = Math.max(0, target.progress - 0.12);
+      appliedEmp = true;
+    }
+
     // Passive Overdrive gain on dealing/taking combat hits
     if (!partStats.isOverdrive) {
       attacker.overdrive = Math.min(100, (attacker.overdrive || 0) + 10);
@@ -805,41 +1012,49 @@ export class BattleEngine {
     }
 
     const callout = coreOverload
-      ? "CORE OVERLOAD!"
+      ? (target.isLeader ? "LEADER KO!" : "CORE OVERLOAD!")
+      : guardIntercepted
+      ? "GUARD INTERCEPT!"
+      : pierceSlot
+      ? "PIERCE OVERFLOW!"
+      : appliedEmp
+      ? "EMP STUN!"
       : partStats.isOverdrive && brokeLimb
       ? "OVERDRIVE BREAK!"
       : partStats.isOverdrive
       ? "OVERDRIVE STRIKE!"
       : brokeLimb
-      ? "PART BREAK!"
+      ? "PART DESTROYED!"
       : shieldBlocked
-      ? "SHIELD BLOCK!"
+      ? "AEGIS BLOCK!"
       : headGuarded
       ? "GUARDED -50%"
+      : targetBerserkVuln
+      ? "BERSERK PUNISH!"
       : targetInCooldown
-      ? "COUNTER HIT!"
+      ? "COOLDOWN HIT!"
       : isCrit
       ? "CRITICAL HIT!"
-      : isAimedHead
-      ? "EXPOSED HIT!"
       : "DIRECT HIT!";
 
     this.impactResult = {
       callout,
       calloutColor: coreOverload
-        ? "#facc15"
-        : brokeLimb
-        ? "#f97316"
-        : shieldBlocked || headGuarded
-        ? "#38bdf8"
-        : targetInCooldown
-        ? "#fb7185"
+        ? "#FCC43C"
+        : guardIntercepted || shieldBlocked
+        ? "#426FC1"
+        : brokeLimb || pierceSlot || targetInCooldown || targetBerserkVuln
+        ? "#DA3124"
+        : appliedEmp
+        ? "#426FC1"
         : isCrit
-        ? "#facc15"
-        : "#fb923c",
-      damage: `-${dmg}`,
-      dmgColor: coreOverload ? "#fb923c" : shieldBlocked || headGuarded ? "#7dd3fc" : isCrit ? "#f472b6" : "#fde047",
+        ? "#FCC43C"
+        : "#F7B662",
+      damage: pierceSlot ? `-${appliedDmg} +${pierceDmg}` : `-${appliedDmg}`,
+      dmgColor: coreOverload || brokeLimb ? "#DA3124" : shieldBlocked || headGuarded ? "#426FC1" : "#FCC43C",
       hitSlot,
+      pierceSlot,
+      pierceDmg,
       brokeLimb,
       coreOverload,
       preBroken,
@@ -849,9 +1064,38 @@ export class BattleEngine {
       isRepair: false,
       headGuarded,
       shieldBlocked,
+      guardIntercepted,
       targetInCooldown,
+      appliedEmp,
       isOverdrive: Boolean(partStats.isOverdrive),
     };
+
+    // Classic Step-2 GBA Combat Text Box Message
+    const tName = target.name.toUpperCase();
+    const hLbl = slotLabels[hitSlot] || hitSlot.toUpperCase();
+    if (coreOverload && target.isLeader) {
+      this.setGbaLog(`CORE OVERLOAD! Leader ${tName}'s HEAD is destroyed!`, "LEADER KO");
+    } else if (coreOverload) {
+      this.setGbaLog(`CORE OVERLOAD! ${tName} is knocked out of the CrossBattle!`, "KNOCKOUT");
+    } else if (guardIntercepted) {
+      this.setGbaLog(`${tName} intercepts for ${originalTargetName.toUpperCase()} with ${guardMoveName}! (-${appliedDmg} DMG)`, "INTERCEPT");
+    } else if (pierceSlot) {
+      const pLbl = slotLabels[pierceSlot] || pierceSlot.toUpperCase();
+      this.setGbaLog(
+        `${isCrit ? "CRITICAL! " : ""}${tName}'s ${hLbl} destroyed! PIERCE overflows -${pierceDmg} DMG to ${pLbl}${pierceBroke ? " (DESTROYED!)" : ""}!`,
+        "PIERCE"
+      );
+    } else if (appliedEmp) {
+      this.setGbaLog(`${tName}'s ${hLbl} takes -${appliedDmg} DMG! EMP freezes track systems!`, "EMP STUN");
+    } else if (brokeLimb) {
+      this.setGbaLog(`${isCrit ? "CRITICAL! " : ""}${tName}'s ${hLbl} DESTROYED! (-${appliedDmg} DMG)`, "PART BREAK");
+    } else if (shieldBlocked) {
+      this.setGbaLog(`${tName} blocks with ${guardMoveName}! Damage halved to -${appliedDmg}.`, "GUARD");
+    } else if (targetBerserkVuln || targetInCooldown) {
+      this.setGbaLog(`VULNERABLE COOLDOWN HIT! ${tName}'s ${hLbl} takes -${appliedDmg} DMG (0% EVA)!`, "COUNTER");
+    } else {
+      this.setGbaLog(`${isCrit ? "CRITICAL HIT! " : ""}${tName}'s ${hLbl} takes -${appliedDmg} DMG!`, "IMPACT");
+    }
 
     if (coreOverload) {
       this.cb.onSfx?.("coreOverload");
@@ -907,13 +1151,32 @@ export class BattleEngine {
 
   finishTurn() {
     if (this.activeAttacker && !this.activeAttacker.ko) {
-      this.activeAttacker.coolMult = this.activeAttacker.queuedAction?.partStats?.coolMult || 1.0;
+      const qStats = this.activeAttacker.queuedAction?.partStats;
+      this.activeAttacker.coolMult = qStats?.coolMult || 1.0;
+      this.activeAttacker.berserkCooldown = Boolean(qStats?.berserk);
       this.activeAttacker.queuedAction = null;
       this.activeAttacker.state = "cooldown";
     }
     this.activeAttacker = null;
     this.pendingAction = null;
     this.impactResult = null;
+
+    // Classic Hidden Leader Rule: Destroying the Leader's HEAD ends the CrossBattle immediately!
+    const eLeader = this.getLeader("enemy");
+    const pLeader = this.getLeader("player");
+    if (eLeader && eLeader.ko) {
+      this.enemyLeaderRevealed = true;
+      this.phase = "ended";
+      this.setGbaLog(`ENEMY LEADER ${eLeader.name.toUpperCase()} DEFEATED! CROSSBATTLE VICTORY!`, "VICTORY");
+      this.cb.onBattleEnd(true, { reason: "leader_ko", leaderName: eLeader.name });
+      return;
+    }
+    if (pLeader && pLeader.ko) {
+      this.phase = "ended";
+      this.setGbaLog(`YOUR LEADER ${pLeader.name.toUpperCase()} FELL! CROSSBATTLE LOST!`, "DEFEAT");
+      this.cb.onBattleEnd(false, { reason: "leader_ko", leaderName: pLeader.name });
+      return;
+    }
 
     const pAlive = this.getLiving("player");
     const eAlive = this.getLiving("enemy");
@@ -1180,9 +1443,10 @@ export class BattleEngine {
       ctx.drawImage(bg, 0, hudH, W, trackH);
     }
     ctx.restore();
+    const gbaBoxReserve = isNarrow ? 74 : 86;
     const turfBot = this.phase === "choose"
-      ? Math.round(H - (isNarrow ? 176 : 154) - safeBot)
-      : Math.round(H - 12 - safeBot);
+      ? Math.round(H - (isNarrow ? 242 : 226) - safeBot)
+      : Math.round(H - gbaBoxReserve - safeBot);
     const usableTurfH = Math.max(120, turfBot - turfTop);
 
     // 3 evenly spaced horizontal lanes on the calm green track
@@ -1228,28 +1492,11 @@ export class BattleEngine {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Vertical START labels in retro pixel font
-    const startFontSz = isNarrow ? 11 : 14;
-    ctx.font = `700 ${startFontSz}px ${PIXEL_FONT}`;
-    ctx.fillStyle = "#ffffff";
-    ctx.strokeStyle = "rgba(15, 23, 42, 0.65)";
-    ctx.lineWidth = 3;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    const labelY = Math.round((lineTop + lineBot) / 2);
-
+    // Clean Classic GBA Active-Time Track surface tint (no text labels on grass)
     ctx.save();
-    ctx.translate(Math.max(12, startLeftX - (isNarrow ? 14 : 20)), labelY);
-    ctx.rotate(-Math.PI / 2);
-    ctx.strokeText("START", 0, 0);
-    ctx.fillText("START", 0, 0);
-    ctx.restore();
-
-    ctx.save();
-    ctx.translate(Math.min(W - 12, startRightX + (isNarrow ? 14 : 20)), labelY);
-    ctx.rotate(Math.PI / 2);
-    ctx.strokeText("START", 0, 0);
-    ctx.fillText("START", 0, 0);
+    ctx.fillStyle = "rgba(1, 19, 71, 0.14)";
+    ctx.fillRect(startLeftX, lineTop, midX - startLeftX, lineBot - lineTop);
+    ctx.fillRect(midX, lineTop, startRightX - midX, lineBot - lineTop);
     ctx.restore();
 
     // Glowing cyan-white vertical CENTER ACTION LINE + center target ring
@@ -1260,7 +1507,7 @@ export class BattleEngine {
     ctx.fillStyle = gradGlow;
     ctx.fillRect(midX - 10, hudH, 20, H - hudH);
 
-    ctx.fillStyle = "#38bdf8";
+    ctx.fillStyle = "#426FC1";
     ctx.fillRect(midX - 3, hudH, 6, H - hudH);
     ctx.fillStyle = "#f0f9ff";
     ctx.fillRect(midX - 1, hudH, 2, H - hudH);
@@ -1285,11 +1532,11 @@ export class BattleEngine {
     ctx.fill();
     ctx.restore();
 
-    // Sprite size scaled cleanly to lane height (crisp, readable, never overlaps lane dividers)
+    // Miniature classic GBA-scale running droids on the 3v3 track (crisp pixel art, spacious lanes)
     const sprSize = Math.round(
       isNarrow
-        ? Math.min(usableTurfH * 0.275, W * 0.17, 68)
-        : Math.min(usableTurfH * 0.295, 102)
+        ? Math.min(usableTurfH * 0.165, W * 0.105, 40)
+        : Math.min(usableTurfH * 0.175, 60)
     );
     const homeLeftX = startLeftX + Math.round(sprSize * 0.45);
     const homeRightX = startRightX - Math.round(sprSize * 0.45);
@@ -1418,19 +1665,119 @@ export class BattleEngine {
         ctx.restore();
       }
 
-      // Draw fluid articulated modular 32-bit GBA PNG droid (broken arms omitted, broken legs show bare exo!)
+      // Draw authentic 4-frame 2D side-view running profile PNG spritesheet (naturally faces RIGHT)
+      const runFrames = this.assets.run2d?.[archId];
+      const isMoving = (d.state === "advance" || d.state === "cooldown") && d.empTimer <= 0;
+      const frameIdx = isMoving ? Math.floor(d.stepPhase * 1.45) % 4 : 0;
+      const limpBob = d.broken.lg && isMoving ? Math.abs(Math.sin(d.stepPhase * 2.2)) * 4 : 0;
+      const drawY = Math.round(ly - sprSize * 0.86 + bobY * 0.45 + limpBob);
+
       ctx.save();
       ctx.imageSmoothingEnabled = false;
-      if (d.state === "cooldown") {
-        ctx.filter = "saturate(0.76) brightness(0.92)";
+      if (d.empTimer > 0) {
+        ctx.filter = Math.floor(this.phaseTime * 18) % 2 === 0 ? "brightness(1.45) saturate(1.4)" : "brightness(0.85)";
+      } else if (d.state === "cooldown") {
+        ctx.filter = "saturate(0.72) brightness(0.88)";
       }
-      const topY = Math.round(ly - sprSize * 0.88);
-      this.drawArticulatedDroid(ctx, d.parts, d.broken, x, topY, sprSize, wantFaceRight, runPose, {
-        runningMode: true,
-        heroScaleX: 0.96,
-        heroScaleY: 1.15,
-      });
+      if (runFrames && runFrames[frameIdx]) {
+        const rf = runFrames[frameIdx];
+        const drawW = Math.round(sprSize * 1.04);
+        const drawH = Math.round(sprSize * 1.04);
+        ctx.translate(x, drawY + Math.round(drawH * 0.5));
+        if (!wantFaceRight) ctx.scale(-1, 1);
+        ctx.drawImage(rf, -Math.round(drawW * 0.5), -Math.round(drawH * 0.5), drawW, drawH);
+      } else {
+        this.drawArticulatedDroid(ctx, d.parts, d.broken, x, drawY, sprSize, wantFaceRight, runPose, {
+          runningMode: true,
+          heroScaleX: 0.96,
+          heroScaleY: 1.15,
+        });
+      }
       ctx.restore();
+
+      // Rising damage smoke when any limb is broken on the track
+      if (d.broken.la || d.broken.ra || d.broken.lg) {
+        const smT = (d.sparkPhase * 0.45) % 1.0;
+        const smY = Math.round(ly - sprSize * 0.58 - smT * sprSize * 0.34);
+        const smSz = Math.round(sprSize * (0.28 + smT * 0.22));
+        this.drawFxFrame(ctx, this.assets.fx.dustPuff, smT, x + (wantFaceRight ? -6 : 6), smY, smSz, smSz, !wantFaceRight, (1 - smT) * 0.68);
+      }
+
+      // Electric EMP stun arcs around frozen droid
+      if (d.empTimer > 0) {
+        ctx.save();
+        ctx.strokeStyle = "#FCC43C";
+        ctx.lineWidth = 2;
+        for (let ei = 0; ei < 3; ei++) {
+          const ang = this.phaseTime * 9 + ei * 2.1;
+          const ex = x + Math.cos(ang) * sprSize * 0.32;
+          const ey = ly - sprSize * 0.40 + Math.sin(ang) * sprSize * 0.24;
+          ctx.beginPath();
+          ctx.moveTo(ex - 5, ey - 3);
+          ctx.lineTo(ex + 1, ey);
+          ctx.lineTo(ex - 2, ey + 5);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Classic Track Status & Leader Badges (★ LDR / ?, EMP, GUARD, 0% EVA / VULNERABLE)
+      {
+        const badgeY = Math.round(ly - sprSize * 0.98);
+        const statusTxt =
+          d.empTimer > 0
+            ? "EMP STUN"
+            : d.guardActive
+            ? `GUARD x${d.guardCharges || 1}`
+            : d.berserkCooldown
+            ? "BERSERK 0%"
+            : d.state === "cooldown"
+            ? "0% EVA"
+            : null;
+
+        if (statusTxt) {
+          ctx.save();
+          ctx.font = `700 ${isNarrow ? 6.5 : 8}px ${PIXEL_FONT}`;
+          const tw = Math.ceil(ctx.measureText(statusTxt).width) + 6;
+          const bh = isNarrow ? 10 : 12;
+          const bx = Math.round(x - tw / 2);
+          const by = badgeY - bh;
+          ctx.fillStyle = d.state === "cooldown" || d.berserkCooldown ? "#9B0002" : "#000B31";
+          ctx.fillRect(bx, by, tw, bh);
+          ctx.strokeStyle = d.empTimer > 0 || d.guardActive ? "#426FC1" : "#FCC43C";
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(bx, by, tw, bh);
+          ctx.fillStyle = "#E2DBC8";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(statusTxt, x, by + bh / 2 + 0.5);
+          ctx.restore();
+        }
+
+        // Compact Leader badge (player ★ LDR; enemy ? until revealed, then crimson/gold ★ LDR)
+        const showPlayerLdr = d.side === "player" && d.isLeader;
+        const showEnemyHidden = d.side === "enemy" && !this.enemyLeaderRevealed && this.getEnemies().length > 1;
+        const showEnemyLdr = d.side === "enemy" && this.enemyLeaderRevealed && d.isLeader;
+        if (showPlayerLdr || showEnemyHidden || showEnemyLdr) {
+          const lTxt = showEnemyHidden ? "?" : "★ LDR";
+          ctx.save();
+          ctx.font = `700 ${isNarrow ? 6.5 : 7.5}px ${PIXEL_FONT}`;
+          const lw = Math.ceil(ctx.measureText(lTxt).width) + 6;
+          const lh = isNarrow ? 10 : 11;
+          const lx = Math.round(x - lw / 2);
+          const lyBadge = Math.round(ly + sprSize * 0.16);
+          ctx.fillStyle = showEnemyLdr ? "#9B0002" : "#000B31";
+          ctx.fillRect(lx, lyBadge, lw, lh);
+          ctx.strokeStyle = showEnemyHidden ? "#426FC1" : "#FCC43C";
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(lx, lyBadge, lw, lh);
+          ctx.fillStyle = showEnemyHidden ? "#E2DBC8" : "#FCC43C";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(lTxt, x, lyBadge + lh / 2 + 0.5);
+          ctx.restore();
+        }
+      }
 
       // Periodic crimson & metallic-gold damage sparks on broken parts while running!
       const brokenSlots = [];
@@ -1479,7 +1826,7 @@ export class BattleEngine {
         const bob = Math.round(Math.sin(this.phaseTime * 10) * 3);
         const ay = Math.round(ly - sprSize * 0.96 + bob);
         ctx.save();
-        ctx.fillStyle = "#facc15";
+        ctx.fillStyle = "#FCC43C";
         ctx.strokeStyle = "#0f172a";
         ctx.lineWidth = 2;
         ctx.beginPath();
@@ -1499,7 +1846,7 @@ export class BattleEngine {
         ctx.textAlign = "center";
         ctx.lineWidth = 3;
         ctx.strokeStyle = "#0f172a";
-        ctx.fillStyle = "#38bdf8";
+        ctx.fillStyle = "#426FC1";
         const gy = Math.round(ly - sprSize * 0.96);
         ctx.strokeText("GUARD UP!", x, gy);
         ctx.fillText("GUARD UP!", x, gy);
@@ -1515,6 +1862,33 @@ export class BattleEngine {
 
     // Dark-navy retro GBA Top HUD (ZERO health bars!)
     this.drawFieldTopHud(ctx, W, H, hudH, safeTop);
+
+    // Classic TERRAIN + LEGS COMPATIBILITY strip right below Top HUD
+    {
+      const activeP = this.activeChooser || this.getLiving("player")[0];
+      const legInfo = activeP ? ` · ${activeP.legType.toUpperCase()} [${activeP.terrainMod.grade}]` : "";
+      const scanTag = this.teamScanBuff.player > 0 ? " · SCAN+" : "";
+      const stripTxt = `TERRAIN: ${this.terrain.label}${legInfo}${scanTag}`;
+      ctx.save();
+      ctx.font = `700 ${isNarrow ? 8.5 : 10}px ${PIXEL_FONT}`;
+      const tw = Math.ceil(ctx.measureText(stripTxt).width) + 22;
+      const sh = isNarrow ? 17 : 20;
+      const sx = Math.round((W - tw) / 2);
+      const sy = hudH + 4;
+      const sl = 6;
+      const pts = [[sx + sl, sy], [sx + tw, sy], [sx + tw - sl, sy + sh], [sx, sy + sh]];
+      this.tracePoly(ctx, pts);
+      ctx.fillStyle = "rgba(0, 11, 49, 0.90)";
+      ctx.fill();
+      ctx.strokeStyle = "#D99B25";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = "#FCC43C";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(stripTxt, Math.round(W / 2), sy + sh / 2 + 0.5);
+      ctx.restore();
+    }
 
     // CROSSBATTLE START! banner
     if (this.startBannerTime > 0) {
@@ -1562,7 +1936,7 @@ export class BattleEngine {
     }
   }
 
-  drawTargetReticle(ctx, cx, cy, rw, rh, color = "#38bdf8") {
+  drawTargetReticle(ctx, cx, cy, rw, rh, color = "#426FC1") {
     const pulse = 1 + Math.sin(this.phaseTime * 10) * 0.06;
     const w = rw * pulse;
     const h = rh * pulse;
@@ -2520,7 +2894,7 @@ export class BattleEngine {
       displayHp[s] = Math.round(fromVal + (toVal - fromVal) * drainT);
     }
 
-    this.drawFloatingPartBars(ctx, W, H, target, res.hitSlot, displayHp);
+    this.drawFloatingPartBars(ctx, W, H, target, res.hitSlot, displayHp, res.pierceSlot || null);
   }
 
   // ============================================================
@@ -2579,44 +2953,41 @@ export class BattleEngine {
     ctx.restore();
   }
 
-  drawFloatingPartBars(ctx, W, H, droid, highlightSlot, displayHp = null) {
+  drawFloatingPartBars(ctx, W, H, droid, highlightSlot, displayHp = null, pierceSlot = null) {
     const isNarrow = W <= 600 || H > W * 1.1;
     const safeTop = this.getSafeAreaInset("--sat");
-    const safeBot = this.getSafeAreaInset("--sab");
 
-    // Wide 2x2 outer-frame distribution flanking the defender (zero overlap, never clipped on iPhone!)
-    const padX = isNarrow ? 10 : 26;
-    const gapX = isNarrow ? 14 : 24;
-    const cardW = isNarrow
-      ? Math.floor((W - padX * 2 - gapX) / 2)
-      : Math.min(286, Math.round(W * 0.25));
-    const cardH = isNarrow ? 54 : 64;
-    const slant = isNarrow ? 7 : 10;
+    // Classic GBA vertically stacked 4-part HP HUD (top-left corner — zero overlap with center droid or bottom GBA box)
+    const padX = isNarrow ? 10 : 24;
+    const topY = isNarrow ? safeTop + 16 : 22;
+    const cardW = isNarrow ? Math.min(242, Math.round(W * 0.63)) : Math.min(292, Math.round(W * 0.26));
+    const rowH = isNarrow ? 34 : 42;
+    const gapY = isNarrow ? 5 : 7;
+    const slant = isNarrow ? 6 : 8;
+    const iconBoxSz = isNarrow ? 26 : 32;
+    const hitPulse = 0.5 + 0.5 * Math.sin(this.phaseTime * 24);
 
-    const topY = isNarrow ? safeTop + 52 : 76;
-    const botY = isNarrow ? H - safeBot - cardH - 28 : H - cardH - 40;
-    const leftX = padX;
-    const rightX = W - padX - cardW;
-
-    const cards = [
-      { slot: "hd", label: "HEAD",  x: leftX,  y: topY },
-      { slot: "ra", label: "R-ARM", x: rightX, y: topY },
-      { slot: "la", label: "L-ARM", x: leftX,  y: botY },
-      { slot: "lg", label: "LEGS",  x: rightX, y: botY },
+    const rows = [
+      { slot: "hd", label: "HEAD" },
+      { slot: "ra", label: "R-ARM" },
+      { slot: "la", label: "L-ARM" },
+      { slot: "lg", label: "LEGS" },
     ];
 
     ctx.save();
-    for (const c of cards) {
-      const cur = displayHp ? displayHp[c.slot] : droid.hp[c.slot];
-      const max = droid.maxHp[c.slot];
+    rows.forEach((r, idx) => {
+      const cur = displayHp ? displayHp[r.slot] : droid.hp[r.slot];
+      const max = droid.maxHp[r.slot];
       const ratio = max > 0 ? clamp01(cur / max) : 0;
-      const isBroken = Boolean(droid.broken[c.slot]);
-      const isHit = c.slot === highlightSlot;
+      const isBroken = Boolean(droid.broken[r.slot]) || cur <= 0;
+      const isPrimaryHit = r.slot === highlightSlot;
+      const isPierceHit = Boolean(pierceSlot && r.slot === pierceSlot);
+      const isHit = isPrimaryHit || isPierceHit;
 
-      const x0 = c.x;
-      const y0 = c.y;
-      const x1 = c.x + cardW;
-      const y1 = c.y + cardH;
+      const x0 = padX;
+      const y0 = topY + idx * (rowH + gapY);
+      const x1 = x0 + cardW;
+      const y1 = y0 + rowH;
 
       // Neopolis angled deep-blue parallelogram plate
       const pts = [
@@ -2627,50 +2998,92 @@ export class BattleEngine {
       ];
       this.tracePoly(ctx, pts);
       const plateGrad = ctx.createLinearGradient(0, y0, 0, y1);
-      plateGrad.addColorStop(0, isHit ? "#132D6B" : "#011347");
-      plateGrad.addColorStop(1, "#000B31");
+      if (isHit) {
+        plateGrad.addColorStop(0, hitPulse > 0.5 ? "#1D3E8A" : "#132D6B");
+        plateGrad.addColorStop(1, "#000B31");
+      } else if (isBroken) {
+        plateGrad.addColorStop(0, "#1A0A1A");
+        plateGrad.addColorStop(1, "#000824");
+      } else {
+        plateGrad.addColorStop(0, "#011347");
+        plateGrad.addColorStop(1, "#000B31");
+      }
       ctx.fillStyle = plateGrad;
       ctx.fill();
 
-      // Crisp outer shadow + metallic gold (or crimson on hit/broken) border
-      ctx.lineWidth = 3;
+      // Crisp outer shadow + metallic gold (or crimson on broken, pulsing gold on hit) border
+      ctx.lineWidth = 2.8;
       ctx.strokeStyle = "#00000D";
       ctx.stroke();
-      ctx.lineWidth = isHit ? 2.4 : 1.8;
-      ctx.strokeStyle = isBroken ? "#DA3124" : isHit ? "#FCC43C" : "#D99B25";
+      ctx.lineWidth = isHit ? 2.2 : 1.6;
+      ctx.strokeStyle = isBroken ? "#DA3124" : isHit ? (hitPulse > 0.5 ? "#FFF1B8" : "#FCC43C") : "#D99B25";
       ctx.stroke();
 
-      // Header row: Part Label (left) + Numeric HP or BROKEN (right)
-      const innerL = x0 + slant + (isNarrow ? 6 : 10);
-      const innerR = x1 - slant - (isNarrow ? 6 : 10);
-      const labelY = y0 + (isNarrow ? 15 : 18);
+      // Left icon slot with real generated 32-bit GBA pixel-art PNG icon
+      const iconX = x0 + slant + (isNarrow ? 4 : 6);
+      const iconY = y0 + Math.round((rowH - iconBoxSz) / 2);
 
-      ctx.font = `700 ${isNarrow ? 10 : 12}px ${PIXEL_FONT}`;
+      ctx.fillStyle = "#00061F";
+      ctx.fillRect(iconX, iconY, iconBoxSz, iconBoxSz);
+      ctx.strokeStyle = isBroken ? "#DA3124" : isHit ? "#FCC43C" : "#0B3B99";
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(iconX + 0.5, iconY + 0.5, iconBoxSz - 1, iconBoxSz - 1);
+
+      const iconImg = this.assets?.uiIcons?.[r.slot];
+      if (iconImg) {
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
+        if (isBroken) ctx.globalAlpha = 0.38;
+        ctx.drawImage(iconImg, iconX + 1, iconY + 1, iconBoxSz - 2, iconBoxSz - 2);
+        ctx.restore();
+      }
+
+      // Crimson X badge over broken part icon
+      if (isBroken) {
+        ctx.save();
+        ctx.strokeStyle = "#DA3124";
+        ctx.lineWidth = isNarrow ? 2.2 : 2.6;
+        const m = 5;
+        ctx.beginPath();
+        ctx.moveTo(iconX + m, iconY + m);
+        ctx.lineTo(iconX + iconBoxSz - m, iconY + iconBoxSz - m);
+        ctx.moveTo(iconX + iconBoxSz - m, iconY + m);
+        ctx.lineTo(iconX + m, iconY + iconBoxSz - m);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Right column: Part label + exact HP readout (top), metallic-gold -> crimson HP tube (bottom)
+      const contentL = iconX + iconBoxSz + (isNarrow ? 7 : 9);
+      const contentR = x1 - slant - (isNarrow ? 5 : 8);
+      const textY = y0 + (isNarrow ? 10 : 12);
+
+      ctx.font = `700 ${isNarrow ? 8.5 : 10}px ${PIXEL_FONT}`;
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
-      ctx.fillStyle = isHit ? "#FCC43C" : "#E2DBC8";
-      ctx.fillText(c.label, innerL, labelY);
+      ctx.fillStyle = isBroken ? "#8B95B2" : isHit ? "#FCC43C" : "#E2DBC8";
+      ctx.fillText(r.label, contentL, textY);
 
       const valTxt = isBroken ? "BROKEN" : `${cur}/${max}`;
-      ctx.font = `700 ${isNarrow ? 10 : 13}px ${PIXEL_FONT}`;
+      ctx.font = `700 ${isNarrow ? 9 : 11}px ${PIXEL_FONT}`;
       ctx.textAlign = "right";
       ctx.fillStyle = isBroken ? "#DA3124" : ratio <= 0.25 ? "#DA3124" : "#FCC43C";
-      ctx.fillText(valTxt, innerR, labelY);
+      ctx.fillText(valTxt, contentR, textY);
 
       // Metallic-gold -> Crimson HP Tube (ZERO green!)
-      const barX = innerL;
-      const barW = Math.max(60, innerR - innerL);
-      const barY = y0 + (isNarrow ? 29 : 34);
-      const barH = isNarrow ? 15 : 18;
+      const barX = contentL;
+      const barW = Math.max(56, contentR - contentL);
+      const barY = y0 + (isNarrow ? 19 : 23);
+      const barH = isNarrow ? 10 : 12;
 
       ctx.fillStyle = "#00000D";
-      ctx.fillRect(barX - 2, barY - 2, barW + 4, barH + 4);
-      ctx.fillStyle = "#0B3B99";
+      ctx.fillRect(barX - 1.5, barY - 1.5, barW + 3, barH + 3);
+      ctx.fillStyle = isBroken ? "#4A1525" : "#0B3B99";
       ctx.fillRect(barX - 1, barY - 1, barW + 2, barH + 2);
-      ctx.fillStyle = "#01031A";
+      ctx.fillStyle = isBroken ? "#0C0618" : "#01031A";
       ctx.fillRect(barX, barY, barW, barH);
 
-      const fillW = Math.round(barW * ratio);
+      const fillW = isBroken ? 0 : Math.round(barW * ratio);
       if (fillW > 0) {
         const hpGrad = ctx.createLinearGradient(0, barY, 0, barY + barH);
         if (ratio > 0.5) {
@@ -2685,35 +3098,11 @@ export class BattleEngine {
         }
         ctx.fillStyle = hpGrad;
         ctx.fillRect(barX, barY, fillW, barH);
-        ctx.fillStyle = "rgba(255, 255, 255, 0.32)";
-        ctx.fillRect(barX, barY, fillW, 3);
+        ctx.fillStyle = "rgba(255, 255, 255, 0.34)";
+        ctx.fillRect(barX, barY, fillW, 2);
       }
-    }
+    });
     ctx.restore();
-  }
-
-  drawPartSilhouetteIcon(ctx, x, y, slot, isHit, isBroken) {
-    const base = isBroken ? "#475569" : "#3b82f6";
-    const hi = isBroken ? "#ef4444" : "#38bdf8";
-    ctx.fillStyle = "#0f172a";
-    ctx.fillRect(x + 8, y, 18, 12);
-    ctx.fillRect(x + 6, y + 11, 22, 14);
-    ctx.fillRect(x, y + 12, 8, 14);
-    ctx.fillRect(x + 26, y + 12, 8, 14);
-    ctx.fillRect(x + 6, y + 24, 9, 12);
-    ctx.fillRect(x + 19, y + 24, 9, 12);
-
-    ctx.fillStyle = slot === "hd" ? hi : base;
-    ctx.fillRect(x + 10, y + 2, 14, 8);
-    ctx.fillStyle = base;
-    ctx.fillRect(x + 8, y + 13, 18, 10);
-    ctx.fillStyle = slot === "ra" ? hi : base;
-    ctx.fillRect(x + 2, y + 14, 4, 10);
-    ctx.fillStyle = slot === "la" ? hi : base;
-    ctx.fillRect(x + 28, y + 14, 4, 10);
-    ctx.fillStyle = slot === "lg" ? hi : base;
-    ctx.fillRect(x + 8, y + 26, 5, 8);
-    ctx.fillRect(x + 21, y + 26, 5, 8);
   }
 
   renderSlitWipe(ctx, W, H, progress) {

@@ -192,6 +192,7 @@ export async function loadAllAssets() {
   add("bg:bedroom", `${GM}/bedroom_bg.png`);
   add("bg:lab", `${GM}/lab_bg.png`);
   add("bg:colosseum", `${GM}/colosseum_bg.png`);
+  add("bg:town", `${GM}/town_bg.png`);
   add("emblem:ai_core", `${GM}/ai_core_emblem.png`);
   add("ui:logo", "assets/ui/logo.png");
   add("ui:title_screen", "assets/ui/title-screen.png");
@@ -223,6 +224,13 @@ export async function loadAllAssets() {
   add("fx:hit_sparks", `${FX}/hit_sparks.png`);
   add("fx:dust_puff", `${FX}/dust_puff.png`);
   add("fx:repair_pulse", `${FX}/repair_pulse.png`);
+
+  // 32-Bit GBA Pixel-Art Cutscene Part HP Icons
+  const UI_ICONS = "assets/game/ui";
+  add("uiicon:hd", `${UI_ICONS}/icon_head.png`);
+  add("uiicon:ra", `${UI_ICONS}/icon_rarm.png`);
+  add("uiicon:la", `${UI_ICONS}/icon_larm.png`);
+  add("uiicon:lg", `${UI_ICONS}/icon_legs.png`);
 
   const entries = await Promise.all(
     manifest.map(async ([k, p]) => [k, await loadImage(p)])
@@ -294,6 +302,7 @@ export async function loadAllAssets() {
     bedroom: raw["bg:bedroom"],
     lab: raw["bg:lab"],
     colosseum: raw["bg:colosseum"],
+    town: raw["bg:town"],
   };
 
   const fx = {
@@ -318,7 +327,13 @@ export async function loadAllAssets() {
 
   const emblems = { aiCore: raw["emblem:ai_core"] };
   const ui = { logo: raw["ui:logo"], titleScreen: raw["ui:title_screen"] };
-  return { ground, edges, objects, portraits, sprites, droids, backgrounds, emblems, ui, fx, run2d };
+  const uiIcons = {
+    hd: raw["uiicon:hd"],
+    ra: raw["uiicon:ra"],
+    la: raw["uiicon:la"],
+    lg: raw["uiicon:lg"],
+  };
+  return { ground, edges, objects, portraits, sprites, droids, backgrounds, emblems, ui, uiIcons, fx, run2d };
 }
 
 // Cache composited 128x128 modular droid PNGs for crisp 60fps battle & deck rendering
