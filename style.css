@@ -1404,3 +1404,347 @@ html, body {
     height: 64px;
   }
 }
+
+
+/* ============================================================
+   CrossBattle 2-Step Command UI: Root Actions, Overdrive & Analyse
+   Neopolis Deep-Blue Parallelograms + Metallic Gold + Crimson Core
+   ============================================================ */
+.cmd-back-btn {
+  font-size: 9px;
+  padding: 3px 9px;
+  color: var(--gold-bright);
+  flex-shrink: 0;
+}
+.cmd-back-btn::before {
+  background: linear-gradient(180deg, var(--royal-dark) 0%, var(--panel-deep) 100%);
+  border: 1.5px solid var(--gold-mid);
+}
+
+.cmd-od-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  background: linear-gradient(180deg, var(--bg-void) 0%, var(--panel-deep) 100%);
+  border: 1.5px solid var(--gold-mid);
+  transform: skewX(-10deg);
+  flex-shrink: 0;
+}
+.cmd-od-wrap > * {
+  transform: skewX(10deg);
+}
+.cmd-od-wrap.od-ready {
+  border-color: var(--gold-bright);
+  box-shadow: 0 0 10px rgba(218, 49, 36, 0.7), inset 0 0 8px rgba(252, 196, 60, 0.35);
+  animation: odPulse 0.9s ease-in-out infinite alternate;
+}
+.cmd-od-lbl {
+  font-size: 8.5px;
+  font-weight: 700;
+  color: var(--gold-bright);
+  letter-spacing: 0.05em;
+}
+.cmd-od-track {
+  width: 64px;
+  height: 8px;
+  background: var(--bg-void);
+  border: 1px solid var(--royal);
+  overflow: hidden;
+  position: relative;
+}
+.cmd-od-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--gold-mid) 0%, var(--gold-bright) 100%);
+  transition: width 0.25s ease;
+}
+.cmd-od-wrap.od-ready .cmd-od-fill {
+  background: linear-gradient(90deg, var(--core-dark) 0%, var(--core-red) 55%, var(--gold-bright) 100%);
+}
+.cmd-od-val {
+  font-size: 8.5px;
+  font-weight: 700;
+  color: var(--text-light);
+  min-width: 28px;
+  text-align: right;
+}
+
+@keyframes odPulse {
+  from { box-shadow: 0 0 6px rgba(218, 49, 36, 0.55), inset 0 0 6px rgba(252, 196, 60, 0.25); }
+  to   { box-shadow: 0 0 16px rgba(252, 196, 60, 0.85), inset 0 0 12px rgba(218, 49, 36, 0.55); }
+}
+
+/* Root 3-Button Action Bar (ATTACK / CHARGE or OVERDRIVE! / ANALYSE) */
+.cmd-root-btn {
+  position: relative;
+  font-family: "Silkscreen", "Pixelify Sans", "Courier New", monospace;
+  text-align: center;
+  padding: 11px 10px 10px;
+  color: var(--text-light);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  transition: transform 0.1s ease;
+}
+.cmd-root-btn::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  transform: skewX(-9deg);
+  background: linear-gradient(180deg, var(--royal) 0%, var(--panel-mid) 55%, var(--panel-deep) 100%);
+  border: 2px solid var(--highlight-blue);
+  box-shadow:
+    inset 0 2px 0 rgba(66, 111, 193, 0.55),
+    inset 0 -2px 0 rgba(0, 0, 13, 0.85),
+    0 0 0 1px var(--bg-void);
+}
+.cmd-root-btn:hover::before {
+  border-color: var(--gold-bright);
+  box-shadow:
+    inset 0 0 14px rgba(252, 196, 60, 0.28),
+    0 0 12px rgba(252, 196, 60, 0.35),
+    0 0 0 1px var(--bg-void);
+}
+.cmd-root-btn:active {
+  transform: translateY(1px);
+}
+.cmd-root-btn.root-attack::before {
+  background: linear-gradient(180deg, var(--royal) 0%, var(--royal-dark) 50%, var(--panel-deep) 100%);
+  border-color: var(--gold-bright);
+}
+.cmd-root-btn.root-charge::before {
+  background: linear-gradient(180deg, #1b3678 0%, var(--panel-mid) 55%, var(--panel-deep) 100%);
+  border-color: var(--gold-mid);
+}
+.cmd-root-btn.root-overdrive::before {
+  background: linear-gradient(180deg, var(--core-red) 0%, var(--core-dark) 58%, #3c0407 100%);
+  border: 2px solid var(--gold-bright);
+  box-shadow:
+    0 0 14px rgba(218, 49, 36, 0.78),
+    inset 0 0 14px rgba(252, 196, 60, 0.35),
+    0 0 0 1px var(--bg-void);
+  animation: odPulse 0.85s ease-in-out infinite alternate;
+}
+.cmd-root-btn.root-analyse::before {
+  background: linear-gradient(180deg, var(--panel-mid) 0%, var(--panel-deep) 65%, var(--bg-night) 100%);
+  border-color: var(--highlight-blue);
+}
+.cmd-root-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--gold-bright);
+  letter-spacing: 0.06em;
+  text-shadow: 0 2px 0 var(--bg-void);
+}
+.cmd-root-btn.root-overdrive .cmd-root-title {
+  color: #FFF4CC;
+  text-shadow: 0 2px 0 var(--bg-void), 0 0 8px rgba(252, 196, 60, 0.85);
+}
+.cmd-root-sub {
+  font-size: 8.5px;
+  font-weight: 700;
+  color: var(--text-steel);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+.cmd-root-btn.root-overdrive .cmd-root-sub {
+  color: var(--gold-bright);
+}
+
+/* Enemy Analysis Panel (FREE inspection overlay inside #battle-cmd) */
+.battle-cmd-analyse {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: min(56vh, 360px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 2px 2px 4px;
+}
+.analyse-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 9.5px;
+  color: var(--gold-warm);
+  letter-spacing: 0.05em;
+  padding: 0 4px;
+}
+.analyse-free-tag {
+  color: var(--highlight-blue);
+  font-size: 8.5px;
+}
+.analyse-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 8px;
+}
+.analyse-card {
+  position: relative;
+  padding: 8px 10px;
+  background: linear-gradient(180deg, var(--panel-mid) 0%, var(--panel-deep) 70%, var(--bg-night) 100%);
+  border: 1.5px solid var(--gold-mid);
+  box-shadow: inset 0 0 12px rgba(11, 59, 153, 0.3), 0 0 0 1px var(--bg-void);
+}
+.analyse-card.is-ko {
+  opacity: 0.55;
+  border-color: var(--core-dark);
+}
+.analyse-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid rgba(252, 196, 60, 0.25);
+  padding-bottom: 5px;
+}
+.analyse-sprite {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+  image-rendering: pixelated;
+  background: var(--bg-void);
+  border: 1.5px solid var(--royal);
+  flex-shrink: 0;
+}
+.analyse-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.analyse-name {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--gold-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.analyse-status {
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--highlight-blue);
+}
+.analyse-status.ko {
+  color: var(--core-red);
+}
+.analyse-parts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px 8px;
+}
+.analyse-part-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.analyse-part-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 8.5px;
+  font-weight: 700;
+}
+.analyse-part-lbl {
+  color: var(--text-steel);
+}
+.analyse-part-hp {
+  color: var(--text-light);
+}
+.analyse-part-hp.broken {
+  color: var(--core-red);
+}
+.analyse-bar-track {
+  height: 6px;
+  background: var(--bg-void);
+  border: 1px solid var(--royal);
+  overflow: hidden;
+}
+.analyse-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--gold-mid) 0%, var(--gold-bright) 100%);
+}
+.analyse-bar-fill.low {
+  background: linear-gradient(90deg, var(--core-dark) 0%, var(--core-red) 100%);
+}
+
+@media (max-width: 780px) {
+  .cmd-od-wrap {
+    padding: 1px 5px;
+    gap: 4px;
+  }
+  .cmd-od-track {
+    width: 42px;
+    height: 7px;
+  }
+  .cmd-od-lbl, .cmd-od-val {
+    font-size: 7.5px;
+  }
+  .cmd-root-btn {
+    padding: 9px 6px 8px;
+    gap: 3px;
+  }
+  .cmd-root-title {
+    font-size: 11px;
+  }
+  .cmd-root-sub {
+    font-size: 7.5px;
+  }
+  .analyse-grid {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .analyse-card {
+    padding: 6px 8px;
+  }
+  .analyse-sprite {
+    width: 34px;
+    height: 34px;
+  }
+  .analyse-name {
+    font-size: 10px;
+  }
+  .analyse-part-top {
+    font-size: 8px;
+  }
+}
+
+/* Mobile header polish: keep droid name untruncated & keep tall Analyse panel cleanly inside 390px viewport */
+#battle-cmd.analyse-open::before,
+#battle-cmd.analyse-open::after {
+  transform: skewX(-2deg);
+}
+@media (max-width: 780px) {
+  #battle-cmd.analyse-open::before,
+  #battle-cmd.analyse-open::after {
+    transform: skewX(-1deg);
+  }
+  .battle-cmd-droid {
+    gap: 5px;
+  }
+  #battle-cmd-title {
+    font-size: 10px;
+  }
+  .cmd-ready-badge {
+    display: none;
+  }
+  .cmd-od-track {
+    width: 34px;
+  }
+  #btn-cycle-target {
+    font-size: 8.5px;
+    padding: 3px 7px;
+  }
+}

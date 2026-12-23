@@ -40,6 +40,11 @@ const ui = {
   battleCmdTitle: document.getElementById("battle-cmd-title"),
   battleCmdBtns: document.getElementById("battle-cmd-buttons"),
   battleCmdSub: document.getElementById("battle-cmd-sub"),
+  battleCmdAnalyse: document.getElementById("battle-cmd-analyse"),
+  btnCmdBack: document.getElementById("btn-cmd-back"),
+  cmdOdWrap: document.getElementById("cmd-od-wrap"),
+  cmdOdFill: document.getElementById("cmd-od-fill"),
+  cmdOdVal: document.getElementById("cmd-od-val"),
   btnCycleTarget: document.getElementById("btn-cycle-target"),
   resultModal: document.getElementById("battle-result-modal"),
   resultTitle: document.getElementById("result-title"),
@@ -547,11 +552,12 @@ function startBattle(meta) {
   ui.battleCmdSub.classList.add("hidden");
   audioPlay("crossbattle", true);
 
-  let cmdState = { droid: null, foes: [], allies: [], selectedSlot: null, targetId: null };
+  let cmdState = { droid: null, foes: [], allies: [], selectedSlot: null, targetId: null, view: "root" };
 
   const updateTargetBtn = (foes, selectedId) => {
-    ui.btnCycleTarget.classList.toggle("hidden", foes.length <= 1);
-    if (foes.length <= 1) return;
+    const showCycle = foes.length > 1 && cmdState.view !== "analyse";
+    ui.btnCycleTarget.classList.toggle("hidden", !showCycle);
+    if (!showCycle) return;
     const idx = Math.max(0, foes.findIndex((f) => f.id === selectedId)) + 1;
     const isTouchOrNarrow =
       window.innerWidth <= 640 || (window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
@@ -560,13 +566,108 @@ function startBattle(meta) {
       : `TARGET ${idx}/${foes.length} (TAB) ▸`;
   };
 
+  const updateOverdriveMeter = (droid) => {
+    if (!droid || !ui.cmdOdWrap) return;
+    const od = Math.max(0, Math.min(100, Math.round(droid.overdrive || 0)));
+    ui.cmdOdFill.style.width = `${od}%`;
+    ui.cmdOdVal.textContent = `${od}%`;
+    ui.cmdOdWrap.classList.toggle("od-ready", od >= 100);
+  };
+
+  const renderAnalysePanel = () => {
+    if (!battle) return;
+    const enemies = battle.getEnemies();
+    ui.battleCmdAnalyse.innerHTML = "";
+
+    const banner = document.createElement("div");
+    banner.className = "analyse-banner";
+    banner.innerHTML = `<span>ENEMY SQUAD ANALYSIS (${enemies.filter((e) => !e.ko).length}/${enemies.length} ACTIVE)</span><span class="analyse-free-tag">FREE SCAN · NO TURN COST</span>`;
+    ui.battleCmdAnalyse.appendChild(banner);
+
+    const grid = document.createElement("div");
+    grid.className = "analyse-grid";
+
+    for (const enemy of enemies) {
+      const card = document.createElement("div");
+      card.className = "analyse-card" + (enemy.ko ? " is-ko" : "");
+
+      const sprCanvas = getCompositeDroidCanvas(assets, enemy.parts, enemy.broken);
+      const sprUrl = sprCanvas.toDataURL();
+
+      const partDefs = [
+        ["hd", "HEAD"],
+        ["la", "L-ARM"],
+        ["ra", "R-ARM"],
+        ["lg", "LEGS"],
+      ];
+      const partsHtml = partDefs
+        .map(([slot, lbl]) => {
+          const cur = enemy.hp[slot];
+          const max = enemy.maxHp[slot];
+          const broken = enemy.broken[slot] || cur <= 0;
+          const pct = max > 0 ? Math.max(0, Math.min(100, Math.round((cur / max) * 100))) : 0;
+          const lowCls = broken || pct <= 25 ? " low" : "";
+          return `
+            <div class="analyse-part-row">
+              <div class="analyse-part-top">
+                <span class="analyse-part-lbl">${lbl}</span>
+                <span class="analyse-part-hp ${broken ? "broken" : ""}">${broken ? "BROKEN" : `${cur}/${max}`}</span>
+              </div>
+              <div class="analyse-bar-track">
+                <div class="analyse-bar-fill${lowCls}" style="width:${pct}%"></div>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+
+      card.innerHTML = `
+        <div class="analyse-card-head">
+          <img class="analyse-sprite" src="${sprUrl}" alt="${enemy.name}" />
+          <div class="analyse-meta">
+            <div class="analyse-name">${enemy.name.toUpperCase()}</div>
+            <div class="analyse-status ${enemy.ko ? "ko" : ""}">${enemy.ko ? "DEFEATED (KO)" : "ACTIVE COMBATANT"}</div>
+          </div>
+        </div>
+        <div class="analyse-parts">${partsHtml}</div>
+      `;
+      grid.appendChild(card);
+    }
+
+    ui.battleCmdAnalyse.appendChild(grid);
+  };
+
   const renderSubPicker = () => {
-    const { droid, foes, allies, selectedSlot } = cmdState;
-    if (!droid || !selectedSlot) {
+    const { droid, foes, allies, selectedSlot, view } = cmdState;
+    if (!droid) {
       ui.battleCmdSub.classList.add("hidden");
       ui.battleCmdSub.innerHTML = "";
       return;
     }
+
+    if (view === "overdrive_target") {
+      ui.battleCmdSub.innerHTML = "";
+      ui.battleCmdSub.classList.remove("hidden");
+      const lbl = document.createElement("span");
+      lbl.className = "cmd-sub-label";
+      lbl.textContent = "OVERDRIVE TARGET:";
+      ui.battleCmdSub.appendChild(lbl);
+      for (const foe of foes) {
+        const b = document.createElement("button");
+        b.className = "cmd-sub-btn" + (foe.id === cmdState.targetId ? " active" : "");
+        b.innerHTML = `<span class="cmd-sub-txt">${foe.name.toUpperCase()}</span>`;
+        b.addEventListener("click", () => battle.selectOverdriveCommand(foe.id));
+        ui.battleCmdSub.appendChild(b);
+      }
+      return;
+    }
+
+    if (view !== "attack" || !selectedSlot) {
+      ui.battleCmdSub.classList.add("hidden");
+      ui.battleCmdSub.innerHTML = "";
+      return;
+    }
+
     const st = getPartStats(droid.parts[selectedSlot], selectedSlot);
     ui.battleCmdSub.innerHTML = "";
     ui.battleCmdSub.classList.remove("hidden");
@@ -675,8 +776,7 @@ function startBattle(meta) {
         return;
       }
       cmdState.selectedSlot = slot;
-      renderPartButtons();
-      renderSubPicker();
+      renderCommandView();
       return;
     }
 
@@ -687,15 +787,73 @@ function startBattle(meta) {
         return;
       }
       cmdState.selectedSlot = slot;
-      renderPartButtons();
-      renderSubPicker();
+      renderCommandView();
       return;
     }
 
     // AIM PART: always open inline AIM TARGET (HD / LA / RA / LG + enemy bot if 2+)
     cmdState.selectedSlot = slot;
-    renderPartButtons();
-    renderSubPicker();
+    renderCommandView();
+  };
+
+  const renderRootButtons = () => {
+    const { droid, foes } = cmdState;
+    if (!droid) return;
+    const od = Math.max(0, Math.min(100, Math.round(droid.overdrive || 0)));
+    const odReady = od >= 100;
+    ui.battleCmdBtns.innerHTML = "";
+
+    const btnAttack = document.createElement("button");
+    btnAttack.className = "cmd-root-btn root-attack";
+    btnAttack.dataset.action = "attack";
+    btnAttack.innerHTML = `
+      <span class="cmd-root-title">ATTACK</span>
+      <span class="cmd-root-sub">SELECT PART</span>
+    `;
+    btnAttack.addEventListener("click", () => {
+      audioSfx("reticle");
+      cmdState.view = "attack";
+      cmdState.selectedSlot = null;
+      renderCommandView();
+    });
+
+    const btnCharge = document.createElement("button");
+    btnCharge.className = "cmd-root-btn " + (odReady ? "root-overdrive" : "root-charge");
+    btnCharge.dataset.action = odReady ? "overdrive" : "charge";
+    btnCharge.innerHTML = odReady
+      ? `<span class="cmd-root-title">OVERDRIVE!</span><span class="cmd-root-sub">X-CORE STRIKE</span>`
+      : `<span class="cmd-root-title">CHARGE</span><span class="cmd-root-sub">+50% OVERDRIVE</span>`;
+    btnCharge.addEventListener("click", () => {
+      if (odReady) {
+        if (foes.length <= 1) {
+          battle.selectOverdriveCommand(foes[0]?.id || null);
+        } else {
+          audioSfx("reticle");
+          cmdState.view = "overdrive_target";
+          renderCommandView();
+        }
+      } else {
+        battle.selectChargeCommand();
+      }
+    });
+
+    const btnAnalyse = document.createElement("button");
+    btnAnalyse.className = "cmd-root-btn root-analyse";
+    btnAnalyse.dataset.action = "analyse";
+    btnAnalyse.innerHTML = `
+      <span class="cmd-root-title">ANALYSE</span>
+      <span class="cmd-root-sub">ENEMY HP · FREE</span>
+    `;
+    btnAnalyse.addEventListener("click", () => {
+      audioSfx("reticle");
+      cmdState.view = "analyse";
+      cmdState.selectedSlot = null;
+      renderCommandView();
+    });
+
+    ui.battleCmdBtns.appendChild(btnAttack);
+    ui.battleCmdBtns.appendChild(btnCharge);
+    ui.battleCmdBtns.appendChild(btnAnalyse);
   };
 
   const renderPartButtons = () => {
@@ -747,6 +905,40 @@ function startBattle(meta) {
     }
   };
 
+  const renderCommandView = () => {
+    const { droid, foes, targetId, view } = cmdState;
+    if (!droid) return;
+    updateOverdriveMeter(droid);
+    updateTargetBtn(foes, targetId);
+    ui.btnCmdBack.classList.toggle("hidden", view === "root");
+    ui.battleCmd.classList.toggle("analyse-open", view === "analyse");
+
+    if (view === "analyse") {
+      ui.battleCmdBtns.classList.add("hidden");
+      ui.battleCmdSub.classList.add("hidden");
+      ui.battleCmdAnalyse.classList.remove("hidden");
+      renderAnalysePanel();
+      return;
+    }
+
+    ui.battleCmdAnalyse.classList.add("hidden");
+    ui.battleCmdBtns.classList.remove("hidden");
+    if (view === "root" || view === "overdrive_target") {
+      renderRootButtons();
+    } else {
+      renderPartButtons();
+    }
+    renderSubPicker();
+  };
+
+  ui.btnCmdBack.onclick = () => {
+    if (cmdState.view === "root") return;
+    audioSfx("reticle");
+    cmdState.view = "root";
+    cmdState.selectedSlot = null;
+    renderCommandView();
+  };
+
   battle = new BattleEngine(
     assets,
     {
@@ -769,17 +961,20 @@ function startBattle(meta) {
         if (cmdState.selectedSlot) renderSubPicker();
       },
       onShowCommand: (droid, foes, allies, selectedId) => {
-        cmdState = { droid, foes, allies, selectedSlot: null, targetId: selectedId };
+        cmdState = { droid, foes, allies, selectedSlot: null, targetId: selectedId, view: "root" };
         ui.battleCmdTitle.textContent = droid.name.toUpperCase();
-        updateTargetBtn(foes, selectedId);
-        renderPartButtons();
-        renderSubPicker();
+        renderCommandView();
         ui.battleCmd.classList.remove("hidden");
       },
       onHideCommand: () => {
         cmdState.selectedSlot = null;
+        cmdState.view = "root";
         ui.battleCmdSub.classList.add("hidden");
         ui.battleCmdSub.innerHTML = "";
+        ui.battleCmdAnalyse.classList.add("hidden");
+        ui.battleCmdAnalyse.innerHTML = "";
+        ui.btnCmdBack.classList.add("hidden");
+        ui.battleCmd.classList.remove("analyse-open");
         ui.battleCmd.classList.add("hidden");
       },
       onBattleEnd: (won, info) => handleBattleEnd(won, info),

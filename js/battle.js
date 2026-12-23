@@ -80,6 +80,11 @@ function makeCombatant(def, side, lane, idx) {
     maxHeadAmmo,
     guardActive: false,
     shieldBannerTime: 0,
+    overdrive: 0,
+    chargeAuraTime: 0,
+    chargeBannerTime: 0,
+    chargeBannerText: "",
+    sparkPhase: idx * 2.1,
     startDelay: side === "enemy" ? idx * 0.22 : 0,
     stepPhase: idx * 1.3,
     lastRunFrame: -1,
@@ -126,6 +131,10 @@ export class BattleEngine {
 
   getLiving(side) {
     return this.droids.filter((d) => d.side === side && !d.ko);
+  }
+
+  getEnemies() {
+    return this.droids.filter((d) => d.side === "enemy");
   }
 
   getDroidById(id) {
@@ -201,6 +210,9 @@ export class BattleEngine {
       for (const d of this.droids) {
         if (d.ko) continue;
         if (d.shieldBannerTime > 0) d.shieldBannerTime = Math.max(0, d.shieldBannerTime - dt);
+        if (d.chargeAuraTime > 0) d.chargeAuraTime = Math.max(0, d.chargeAuraTime - dt);
+        if (d.chargeBannerTime > 0) d.chargeBannerTime = Math.max(0, d.chargeBannerTime - dt);
+        d.sparkPhase += dt * 4.5;
         if (d.state === "ready") continue;
 
         const legMult = d.broken.lg ? 0.55 : 1.0;
@@ -460,6 +472,81 @@ export class BattleEngine {
     this.phaseTime = 0;
   }
 
+  selectChargeCommand() {
+    if (this.phase !== "choose" || !this.activeChooser) return;
+    const droid = this.activeChooser;
+    if (droid.overdrive >= 100) return;
+
+    const partStats = {
+      name: "OVERDRIVE CHARGE",
+      type: "Charge",
+      style: "repair",
+      power: 0,
+      speedTier: "FAST",
+      chargeMult: 1.52,
+      coolMult: 1.48,
+      aim: false,
+    };
+    droid.queuedAction = {
+      type: "charge",
+      slot: "core",
+      targetId: droid.id,
+      aimSlot: null,
+      partStats,
+    };
+    droid.chargeAuraTime = 2.6;
+    droid.state = "advance";
+    this.activeChooser = null;
+    this.cb.onSfx?.("snap");
+    this.cb.onHideCommand?.();
+    this.phase = "running";
+    this.phaseTime = 0;
+  }
+
+  selectOverdriveCommand(targetId = null) {
+    if (this.phase !== "choose" || !this.activeChooser) return;
+    const droid = this.activeChooser;
+    if (droid.overdrive < 100) return;
+
+    const foes = this.getLiving("enemy");
+    if (!foes.length) return;
+    let foe = this.getDroidById(targetId || this.selectedTargetId);
+    if (!foe || foe.ko || foe.side !== "enemy") foe = foes[0];
+
+    const hdP = getPartStats(droid.parts.hd, "hd").power || 24;
+    const laP = getPartStats(droid.parts.la, "la").power || 24;
+    const raP = getPartStats(droid.parts.ra, "ra").power || 24;
+    const bestPower = Math.max(hdP, laP, raP, 28);
+    const meleeArch = ["pincer", "aries", "zeta"].includes(droid.parts.hd);
+    const partStats = {
+      name: `${droid.name.toUpperCase()} OVERDRIVE`,
+      type: "Overdrive",
+      style: meleeArch ? "slash" : "laser",
+      power: Math.round(bestPower * 1.55),
+      speedTier: "FAST",
+      chargeMult: 1.42,
+      coolMult: 0.92,
+      aim: false,
+      isOverdrive: true,
+    };
+
+    droid.overdrive = 0;
+    droid.chargeAuraTime = 2.6;
+    droid.queuedAction = {
+      type: "overdrive",
+      slot: "hd",
+      targetId: foe.id,
+      aimSlot: null,
+      partStats,
+    };
+    droid.state = "advance";
+    this.activeChooser = null;
+    this.cb.onSfx?.("snap");
+    this.cb.onHideCommand?.();
+    this.phase = "running";
+    this.phaseTime = 0;
+  }
+
   cycleTarget(dir = 1) {
     if (this.phase !== "choose") return;
     const foes = this.getLiving("enemy");
@@ -479,6 +566,20 @@ export class BattleEngine {
     const { slot, partStats } = q;
     this.activeAttacker = droid;
 
+    // CHARGE: Fast Overdrive boost on the field (+50% OD), then rapid cooldown back!
+    if (q.type === "charge" || partStats.type === "Charge") {
+      droid.overdrive = Math.min(100, (droid.overdrive || 0) + 50);
+      droid.chargeBannerTime = 1.15;
+      droid.chargeBannerText = droid.overdrive >= 100 ? "OVERDRIVE MAX!" : "OVERDRIVE +50%";
+      droid.chargeAuraTime = 1.15;
+      droid.coolMult = partStats.coolMult || 1.48;
+      droid.queuedAction = null;
+      droid.state = "cooldown";
+      this.activeAttacker = null;
+      this.cb.onSfx?.("heal");
+      return;
+    }
+
     // SHIELD: Instant tactical Guard Stance on the field, then fast cooldown back!
     if (partStats.type === "Shield") {
       droid.guardActive = true;
@@ -491,8 +592,8 @@ export class BattleEngine {
       return;
     }
 
-    // Consume Head ammo charge when executing Head move
-    if (slot === "hd" && droid.headAmmo > 0) {
+    // Consume Head ammo charge when executing normal Head move (Overdrive does NOT consume ammo)
+    if (slot === "hd" && !partStats.isOverdrive && droid.headAmmo > 0) {
       droid.headAmmo = Math.max(0, droid.headAmmo - 1);
     }
 
@@ -521,11 +622,11 @@ export class BattleEngine {
       aimSlot = intact[0] || "hd";
     }
 
-    this.commitAction(droid, slot, target, aimSlot);
+    this.commitAction(droid, slot, target, aimSlot, partStats.isOverdrive ? partStats : null);
   }
 
-  commitAction(attacker, slot, target, aimSlot = null) {
-    const partStats = getPartStats(attacker.parts[slot], slot);
+  commitAction(attacker, slot, target, aimSlot = null, overrideStats = null) {
+    const partStats = overrideStats || getPartStats(attacker.parts[slot], slot);
     this.pendingAction = { attacker, slot, target, aimSlot, partStats };
     this.phase = "callout";
     this.phaseTime = 0;
@@ -603,7 +704,7 @@ export class BattleEngine {
     let evadeChance = target.broken.lg ? 0.04 : (legStats.evade || 14) / 150;
     evadeChance *= 0.65;
     if (headGuarded) evadeChance += 0.20; // +20% bonus evade when trying to snipe a guarded Head!
-    if (targetInCooldown) evadeChance = 0; // Vulnerable during cooldown: CANNOT dodge!
+    if (targetInCooldown || partStats.isOverdrive) evadeChance = 0; // Vulnerable during cooldown or Overdrive: CANNOT dodge!
 
     const evaded = Math.random() < evadeChance;
     if (evaded) {
@@ -695,8 +796,20 @@ export class BattleEngine {
       }
     }
 
+    // Passive Overdrive gain on dealing/taking combat hits
+    if (!partStats.isOverdrive) {
+      attacker.overdrive = Math.min(100, (attacker.overdrive || 0) + 10);
+    }
+    if (!target.ko) {
+      target.overdrive = Math.min(100, (target.overdrive || 0) + 12);
+    }
+
     const callout = coreOverload
       ? "CORE OVERLOAD!"
+      : partStats.isOverdrive && brokeLimb
+      ? "OVERDRIVE BREAK!"
+      : partStats.isOverdrive
+      ? "OVERDRIVE STRIKE!"
       : brokeLimb
       ? "PART BREAK!"
       : shieldBlocked
@@ -737,6 +850,7 @@ export class BattleEngine {
       headGuarded,
       shieldBlocked,
       targetInCooldown,
+      isOverdrive: Boolean(partStats.isOverdrive),
     };
 
     if (coreOverload) {
@@ -818,16 +932,21 @@ export class BattleEngine {
     this.phaseTime = 0;
   }
 
-  drawArticulatedDroid(ctx, parts, broken, cx, topY, size, wantFaceRight, pose = null) {
+  drawArticulatedDroid(ctx, parts, broken, cx, topY, size, wantFaceRight, pose = null, opts = null) {
     const scale = size / 128;
     const flipX = shouldFlipComposite(parts, wantFaceRight);
     const nDir = naturalDirFor(parts);
+    const runningMode = Boolean(opts?.runningMode);
+
+    // Heroic slightly taller & sleeker 32-bit GBA proportions (~16% taller, crisp pixel art)
+    const heroScaleX = opts?.heroScaleX ?? 0.97;
+    const heroScaleY = opts?.heroScaleY ?? 1.16;
 
     const bDx = (pose?.bodyDx || 0) * nDir;
     const bDy = pose?.bodyDy || 0;
     const bRot = (pose?.bodyRot || 0) * nDir;
-    const bSx = pose?.bodyScaleX ?? 1;
-    const bSy = pose?.bodyScaleY ?? 1;
+    const bSx = (pose?.bodyScaleX ?? 1) * heroScaleX;
+    const bSy = (pose?.bodyScaleY ?? 1) * heroScaleY;
 
     ctx.save();
     ctx.imageSmoothingEnabled = false;
@@ -837,26 +956,38 @@ export class BattleEngine {
 
     // Whole-body transform around torso center (64, 72)
     ctx.translate(bDx, bDy);
-    ctx.translate(0, 8);
+    ctx.translate(0, 6);
     ctx.rotate(bRot);
     ctx.scale(bSx, bSy);
     ctx.translate(-64, -72);
 
+    // Subtle vertical spacing offsets for heroic stance without breaking joint alignment
+    const heroOff = {
+      hd: { dy: -2.2, sy: 0.96 },
+      la: { dy: -0.6, sy: 1.0 },
+      ra: { dy: -0.6, sy: 1.0 },
+      core: { dy: 0, sy: 1.02 },
+      lg: { dy: 1.6, sy: 1.06 },
+    };
+
     const drawPart = (slot, isCore = false) => {
       const arch = isCore ? (parts.hd || "crosser") : (parts[slot] || "crosser");
       const isBroken = !isCore && Boolean(broken?.[slot]);
+      // While running on the 2D track: omit broken arms completely so bare exo shoulder socket is unmistakably exposed!
+      if (runningMode && isBroken && (slot === "la" || slot === "ra")) {
+        return;
+      }
       const img = isBroken ? this.assets.droids.exo[slot] : this.assets.droids[arch]?.[slot];
       if (!img) return;
       const p = pose?.[slot];
-      if (!p) {
-        ctx.drawImage(img, 0, 0, 128, 128);
-        return;
-      }
+      const ho = heroOff[slot] || { dy: 0, sy: 1 };
       const piv = PART_PIVOTS[slot] || { x: 64, y: 72 };
       ctx.save();
-      ctx.translate(piv.x + (p.dx || 0) * nDir, piv.y + (p.dy || 0));
-      if (p.rot) ctx.rotate(p.rot * nDir);
-      if (p.scaleX || p.scaleY) ctx.scale(p.scaleX || 1, p.scaleY || 1);
+      ctx.translate(piv.x + ((p?.dx || 0) * nDir), piv.y + (p?.dy || 0) + ho.dy);
+      if (p?.rot) ctx.rotate(p.rot * nDir);
+      const sx = p?.scaleX || 1;
+      const sy = (p?.scaleY || 1) * ho.sy;
+      if (sx !== 1 || sy !== 1) ctx.scale(sx, sy);
       ctx.drawImage(img, -piv.x, -piv.y, 128, 128);
       ctx.restore();
     };
@@ -878,62 +1009,108 @@ export class BattleEngine {
     ctx.restore();
   }
 
-  // Compute lively 4-frame GBA running / hover / wheel pose for field droids
-  computeFieldPose(d) {
+  // Compute silky-smooth sinusoidal multi-joint 32-bit GBA run / hover / tank / limp kinematics
+  computeRunPose(d, isFastSprint) {
+    const archId = d.parts.hd || "crosser";
     const legType = getPartStats(d.parts.lg, "lg")?.type || "Biped";
+    const isTank = archId === "grave" || legType === "Wheeled";
+    const isHover = archId === "valkyr" || legType === "Hover";
+    const isMoving = d.state === "advance" || d.state === "cooldown";
     const isAdv = d.state === "advance";
-    const active = this.phase === "field";
-    const phase = active ? d.stepPhase : 0;
-    const step = Math.floor(phase) % 4;
+    const rad = d.stepPhase * (Math.PI * 0.5);
 
+    // Ready at START line: lively breathing idle
+    if (!isMoving) {
+      const idle = Math.sin(this.phaseTime * 4.4 + d.lane * 1.7);
+      if (isHover) {
+        return {
+          bodyRot: 0.04,
+          bodyDy: -5 + idle * 2.8,
+          hd: { rot: -0.02, dy: idle * 0.4 },
+          la: { rot: -0.10 + idle * 0.06 },
+          ra: { rot: 0.10 - idle * 0.06 },
+          lg: { rot: -0.06, dy: idle * 0.6 },
+        };
+      }
+      return {
+        bodyRot: 0.02,
+        bodyDy: idle * 1.1,
+        hd: { dy: idle * 0.5 },
+        la: { rot: idle * 0.07 },
+        ra: { rot: -idle * 0.07 },
+        lg: { scaleY: 1 - idle * 0.015 },
+      };
+    }
+
+    // Broken legs: uneven staggered limping hobble on bare exo lower frame!
+    if (d.broken.lg && !isHover) {
+      const limp = Math.sin(rad * 0.95) + 0.45 * Math.sin(rad * 1.9);
+      const drop = Math.max(0, limp * 3.8);
+      return {
+        bodyRot: (isAdv ? 0.09 : -0.04) + limp * 0.08,
+        bodyDy: 2.2 - drop,
+        hd: { rot: -0.06 - limp * 0.06, dy: drop * 0.25 },
+        la: { rot: 0.22 + limp * 0.34, dx: limp * 2.5 },
+        ra: { rot: -0.18 - limp * 0.30, dx: -limp * 2.5 },
+        lg: { rot: limp * 0.22 - 0.08, dy: drop * 0.4, scaleY: 0.94 + Math.abs(limp) * 0.05 },
+      };
+    }
+
+    // Hover / Flight (Valkyr): sleek forward dive-glide + thruster hover wave
+    if (isHover) {
+      const wave = Math.sin(rad * 0.72 + d.lane * 1.3);
+      return {
+        bodyRot: isAdv ? (isFastSprint ? 0.28 : 0.22) : -0.09,
+        bodyDy: -7 + wave * 4.5,
+        hd: { rot: isAdv ? -0.14 : 0.05, dy: wave * 0.6 },
+        la: { rot: (isAdv ? -0.34 : 0.16) + wave * 0.14, dx: isAdv ? -3 : 2 },
+        ra: { rot: (isAdv ? 0.28 : -0.14) - wave * 0.14, dx: isAdv ? -2 : 1 },
+        lg: { rot: isAdv ? -0.24 : 0.12, dy: wave * 1.2 },
+      };
+    }
+
+    // Tank / Wheeled (Grave): heavy suspension pitch, chassis rumble & stabilized cannon sway
+    if (isTank) {
+      const rumble = Math.sin(rad * 2.2);
+      const pitch = Math.sin(rad * 1.1) * 0.032;
+      return {
+        bodyRot: (isAdv ? 0.095 : -0.045) + pitch,
+        bodyDy: rumble * 1.5,
+        hd: { dy: rumble * 0.7, rot: -0.04 - pitch * 0.5 },
+        la: { rot: (isAdv ? -0.14 : 0.10) + Math.sin(rad) * 0.14, dx: isAdv ? 2.5 : -1 },
+        ra: { rot: (isAdv ? 0.12 : -0.10) - Math.sin(rad) * 0.14 },
+        lg: { dy: -rumble * 0.6, scaleY: 1 + rumble * 0.038, rot: isAdv ? 0.03 : -0.03 },
+      };
+    }
+
+    // Cooldown retreat for runners: slight braking/recoil lean + lighter jog back
     if (!isAdv) {
-      // Cooldown retreat: upright / slight back-lean recovery hop/glide
-      const hop = active ? Math.abs(Math.sin(phase * 0.9)) * -3.5 : 0;
+      const swing = Math.sin(rad * 0.9);
+      const hop = -Math.abs(swing) * 3.8 + 0.8;
       return {
-        bodyRot: -0.07,
+        bodyRot: -0.085,
         bodyDy: hop,
-        hd: { rot: -0.04, dy: hop * 0.3 },
-        la: { rot: 0.18 + Math.sin(phase) * 0.12 },
-        ra: { rot: -0.14 - Math.sin(phase) * 0.12 },
-        lg: { rot: -0.08 + Math.sin(phase) * 0.08 },
+        bodyScaleY: 1 + Math.abs(swing) * 0.025,
+        hd: { rot: 0.05, dy: hop * 0.2 },
+        la: { rot: 0.12 + swing * 0.34, dx: swing * 2.8 },
+        ra: { rot: -0.10 - swing * 0.34, dx: -swing * 2.8 },
+        lg: { rot: -0.06 + swing * 0.22, dy: -hop * 0.15 },
       };
     }
 
-    if (legType === "Hover") {
-      const glide = active ? Math.sin(phase * 0.85) * 4.5 : 0;
-      return {
-        bodyRot: 0.16,
-        bodyDy: -4 + glide,
-        hd: { rot: -0.08, dy: glide * 0.2 },
-        la: { rot: -0.25 + Math.sin(phase * 0.85) * 0.12, dx: 2 },
-        ra: { rot: 0.22 - Math.sin(phase * 0.85) * 0.12, dx: -2 },
-        lg: { rot: -0.16, dy: glide * 0.35 },
-      };
-    }
-
-    if (legType === "Wheeled") {
-      const rumble = active ? (step % 2 === 0 ? -1.8 : 1.4) : 0;
-      return {
-        bodyRot: 0.09,
-        bodyDy: rumble,
-        hd: { dy: rumble * 0.6, rot: -0.04 },
-        la: { rot: -0.16 + (step % 2 === 0 ? -0.08 : 0.08), dx: 2 },
-        ra: { rot: 0.14 + (step % 2 === 0 ? 0.08 : -0.08) },
-        lg: { dy: -rumble * 0.4, scaleY: step % 2 === 0 ? 0.97 : 1.03 },
-      };
-    }
-
-    // Biped / Multi / Heavy: crisp 4-frame GBA sprint stride
-    const bob = active ? [0, -5, -1, -5][step] : 0;
-    const armSwing = active ? [0.38, 0.08, -0.36, -0.06][step] : 0;
-    const legStride = active ? [0.22, -0.04, -0.22, 0.04][step] : 0;
+    // Full athletic sprint for Biped / Roller / Ram / Jet-Skid runners!
+    const swing = Math.sin(rad);
+    const hop = -Math.abs(swing) * (isFastSprint ? 7.2 : 5.4) + 1.4;
+    const armAmp = isFastSprint ? 0.68 : 0.54;
+    const legAmp = isFastSprint ? 0.38 : 0.30;
     return {
-      bodyRot: active ? 0.14 : 0.04,
-      bodyDy: bob,
-      hd: { rot: -0.07, dy: bob * 0.25 },
-      la: { rot: armSwing, dx: armSwing * 4 },
-      ra: { rot: -armSwing, dx: -armSwing * 4 },
-      lg: { rot: legStride, dy: bob * -0.25 },
+      bodyRot: isFastSprint ? 0.21 : 0.155,
+      bodyDy: hop,
+      bodyScaleY: 1 + Math.abs(swing) * 0.048 - 0.022,
+      hd: { rot: -0.10 + Math.cos(rad * 2) * 0.03, dy: Math.cos(rad * 2) * 1.1 },
+      la: { rot: swing * armAmp, dx: swing * 4.8, dy: Math.abs(swing) * -1.4 },
+      ra: { rot: -swing * armAmp, dx: -swing * 4.8, dy: Math.abs(swing) * -1.4 },
+      lg: { rot: swing * legAmp, dx: swing * 2.4, dy: -hop * 0.22 },
     };
   }
 
@@ -1151,69 +1328,79 @@ export class BattleEngine {
       const archId = d.parts.hd || "crosser";
       const isTank = archId === "grave";
       const isHover = archId === "valkyr";
-      const frames = this.assets.run2d?.[archId] || this.assets.run2d?.crosser;
-      const frameIdx = d.state === "ready" ? 0 : Math.floor(d.stepPhase) % 4;
-      const frameImg = frames ? frames[frameIdx] : null;
-      const isMoving = d.state === "advance" || d.state === "cooldown";
       const speedTier = d.queuedAction?.partStats?.speedTier || "MED";
       const chargeMult = d.queuedAction?.partStats?.chargeMult || 1.0;
       const isFastSprint = d.state === "advance" && !d.broken.lg && (speedTier === "FAST" || chargeMult >= 1.2);
+      const isChargingOd = d.chargeAuraTime > 0 || d.queuedAction?.type === "charge" || d.queuedAction?.type === "overdrive";
 
-      // Stride-synced vertical bob & airborne lift factor (for grounded shadow scaling)
-      let bobY = 0;
-      let liftFactor = 0; // 0 = grounded, 1 = peak airborne/hover
-      if (isHover) {
-        const wave = Math.sin(this.phaseTime * 7.5 + d.lane * 1.9);
-        bobY = Math.round(wave * 3.2) - 4;
-        liftFactor = 0.45 + 0.35 * ((1 - wave) * 0.5);
-      } else if (isMoving) {
-        if (isTank) {
-          // Subtle heavy chassis rumble on suspension frames
-          bobY = frameIdx === 1 ? 1 : frameIdx === 3 ? -1 : 0;
-          liftFactor = frameIdx === 3 ? 0.08 : 0;
-        } else if (d.broken.lg) {
-          // Uneven limping bob when legs are broken
-          bobY = frameIdx === 1 ? 2 : frameIdx === 3 ? -1 : 0;
-          liftFactor = frameIdx === 3 ? 0.12 : 0;
-        } else {
-          // Athletic GBA 4-frame stride bob: contact(0), down(+1.5), contact(0), push-off(-2.5)
-          const strideBobs = [0, 1.5, 0, -2.5];
-          bobY = strideBobs[frameIdx];
-          liftFactor = frameIdx === 3 ? 0.55 : frameIdx === 1 ? -0.15 : 0;
-        }
-      }
+      // Silky-smooth multi-joint modular pose
+      const runPose = this.computeRunPose(d, isFastSprint);
+      const bobY = (runPose.bodyDy || 0) * (sprSize / 128);
+      const liftFactor = clamp01(-bobY / (sprSize * 0.085));
 
-      // Grounded oval shadow that scales slightly on airborne/push-off frames
-      const shadowScale = Math.max(0.72, Math.min(1.08, 1.0 - liftFactor * 0.24));
+      // Grounded oval shadow that narrows slightly on airborne push-off / hover
+      const shadowScale = Math.max(0.68, Math.min(1.06, 1.0 - liftFactor * 0.28));
       const shadowW = sprSize * 0.68 * shadowScale;
       const shadowH = sprSize * 0.14 * shadowScale;
       ctx.save();
-      ctx.globalAlpha = Math.max(0.55, 0.92 - liftFactor * 0.30);
+      ctx.globalAlpha = Math.max(0.50, 0.92 - liftFactor * 0.34);
       ctx.drawImage(
         this.assets.edges.shadow_ellipse,
         x - shadowW * 0.5,
-        ly + sprSize * 0.05 + (sprSize * 0.14 - shadowH) * 0.5,
+        ly + sprSize * 0.06 + (sprSize * 0.14 - shadowH) * 0.5,
         shadowW,
         shadowH
       );
       ctx.restore();
 
-      // Subtle crisp pixel speed-lines behind FAST droids during sprint bursts (never covering sprite art)
+      // Pulsing cyan/blue thruster flare behind Valkyr hover droids
+      if (isHover) {
+        const backDir = wantFaceRight ? -1 : 1;
+        const flarePulse = 0.72 + Math.sin(this.phaseTime * 22 + d.lane) * 0.28;
+        const fx = Math.round(x + backDir * sprSize * 0.28);
+        const fy = Math.round(ly - sprSize * 0.36 + bobY);
+        ctx.save();
+        const fGrad = ctx.createRadialGradient(fx, fy, 1, fx + backDir * 8, fy, sprSize * 0.28 * flarePulse);
+        fGrad.addColorStop(0, "rgba(224, 242, 254, 0.95)");
+        fGrad.addColorStop(0.45, "rgba(66, 111, 193, 0.75)");
+        fGrad.addColorStop(1, "rgba(11, 59, 153, 0)");
+        ctx.fillStyle = fGrad;
+        ctx.beginPath();
+        ctx.ellipse(fx + backDir * 6, fy, sprSize * 0.26 * flarePulse, sprSize * 0.11, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Crisp pixel speed-lines behind FAST droids during sprint bursts
       if (isFastSprint) {
         const trailDir = wantFaceRight ? -1 : 1;
-        const accent = ARCHETYPES[archId]?.accent || "#38bdf8";
+        const accent = isChargingOd ? "#FCC43C" : (ARCHETYPES[archId]?.accent || "#426FC1");
         ctx.save();
         ctx.imageSmoothingEnabled = false;
-        const lineYs = [-sprSize * 0.62, -sprSize * 0.42, -sprSize * 0.22];
+        const lineYs = [-sprSize * 0.66, -sprSize * 0.44, -sprSize * 0.22];
         for (let li = 0; li < lineYs.length; li++) {
           const pulse = ((this.phaseTime * 18 + li * 0.37 + d.lane * 0.2) % 1);
-          const len = Math.round(sprSize * (0.20 + (1 - pulse) * 0.18));
+          const len = Math.round(sprSize * (0.22 + (1 - pulse) * 0.20));
           const startX = Math.round(x + trailDir * (sprSize * 0.36 + pulse * sprSize * 0.20));
           const lineY = Math.round(ly + lineYs[li] + bobY);
-          ctx.globalAlpha = (1 - pulse) * 0.58;
-          ctx.fillStyle = li === 1 ? "#f8fafc" : accent;
+          ctx.globalAlpha = (1 - pulse) * 0.65;
+          ctx.fillStyle = li === 1 ? "#E2DBC8" : accent;
           ctx.fillRect(trailDir < 0 ? startX - len : startX, lineY, len, 2);
         }
+        ctx.restore();
+      }
+
+      // Crimson-Gold Overdrive Charge / Ready Aura on the running field
+      if (isChargingOd || d.overdrive >= 100) {
+        ctx.save();
+        const pulse = 0.50 + Math.sin(this.phaseTime * 12 + d.lane) * 0.28;
+        ctx.strokeStyle = d.overdrive >= 100 ? `rgba(252, 196, 60, ${pulse})` : `rgba(218, 49, 36, ${pulse})`;
+        ctx.fillStyle = d.overdrive >= 100 ? "rgba(252, 196, 60, 0.14)" : "rgba(218, 49, 36, 0.16)";
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.ellipse(x, ly - sprSize * 0.42 + bobY, sprSize * 0.46, sprSize * 0.50, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
         ctx.restore();
       }
 
@@ -1221,42 +1408,69 @@ export class BattleEngine {
       if (d.guardActive) {
         ctx.save();
         const pulse = 0.55 + Math.sin(this.phaseTime * 8) * 0.20;
-        ctx.strokeStyle = `rgba(56, 189, 248, ${pulse})`;
-        ctx.fillStyle = "rgba(56, 189, 248, 0.16)";
+        ctx.strokeStyle = `rgba(66, 111, 193, ${pulse})`;
+        ctx.fillStyle = "rgba(66, 111, 193, 0.18)";
         ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.ellipse(x, ly - sprSize * 0.36 + bobY, sprSize * 0.44, sprSize * 0.42, 0, 0, Math.PI * 2);
+        ctx.ellipse(x, ly - sprSize * 0.40 + bobY, sprSize * 0.46, sprSize * 0.46, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
         ctx.restore();
       }
 
-      // Forward sprint tilt while advancing, slight braking/retreat lean on cooldown
-      let tiltRad = 0;
-      if (d.state === "advance") {
-        const baseTilt = isTank ? 0.025 : isHover ? 0.075 : isFastSprint ? 0.092 : 0.058;
-        tiltRad = d.broken.lg ? baseTilt * 0.45 : baseTilt;
-      } else if (d.state === "cooldown") {
-        tiltRad = isTank ? -0.02 : -0.048;
+      // Draw fluid articulated modular 32-bit GBA PNG droid (broken arms omitted, broken legs show bare exo!)
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      if (d.state === "cooldown") {
+        ctx.filter = "saturate(0.76) brightness(0.92)";
       }
+      const topY = Math.round(ly - sprSize * 0.88);
+      this.drawArticulatedDroid(ctx, d.parts, d.broken, x, topY, sprSize, wantFaceRight, runPose, {
+        runningMode: true,
+        heroScaleX: 0.96,
+        heroScaleY: 1.15,
+      });
+      ctx.restore();
 
-      // Draw crisp 32-bit GBA 2D side-profile sprite with stride-synced bob & sprint tilt
-      if (frameImg) {
+      // Periodic crimson & metallic-gold damage sparks on broken parts while running!
+      const brokenSlots = [];
+      if (d.broken.la) brokenSlots.push({ ox: wantFaceRight ? 0.14 : -0.14, oy: -0.46 });
+      if (d.broken.ra) brokenSlots.push({ ox: wantFaceRight ? -0.14 : 0.14, oy: -0.44 });
+      if (d.broken.lg) brokenSlots.push({ ox: 0.0, oy: -0.14 });
+      if (brokenSlots.length > 0) {
         ctx.save();
         ctx.imageSmoothingEnabled = false;
-        if (d.state === "cooldown") {
-          ctx.filter = "saturate(0.72) brightness(0.92)";
-        }
-        // Pivot cleanly near the droid's feet/ground baseline for natural forward/back lean
-        const pivotY = Math.round(ly + sprSize * 0.12 + bobY);
-        ctx.translate(x, pivotY);
-        if (!wantFaceRight) {
-          ctx.scale(-1, 1);
-        }
-        if (tiltRad !== 0) {
-          ctx.rotate(tiltRad);
-        }
-        ctx.drawImage(frameImg, -sprSize / 2, -sprSize * 0.96, sprSize, sprSize);
+        brokenSlots.forEach((bs, bi) => {
+          const cycle = (d.sparkPhase + bi * 0.63) % 1.0;
+          if (cycle < 0.55) {
+            const st = cycle / 0.55;
+            const sx = Math.round(x + bs.ox * sprSize);
+            const sy = Math.round(ly + bs.oy * sprSize + bobY);
+            for (let k = 0; k < 4; k++) {
+              const ang = (k * 1.57) + st * 2.2 + bi;
+              const dist = (3 + st * sprSize * 0.18);
+              const px = Math.round(sx + Math.cos(ang) * dist);
+              const py = Math.round(sy + Math.sin(ang) * dist - st * 4);
+              ctx.globalAlpha = 1 - st * 0.85;
+              ctx.fillStyle = k % 2 === 0 ? "#FCC43C" : "#DA3124";
+              ctx.fillRect(px, py, 3, 3);
+            }
+          }
+        });
+        ctx.restore();
+      }
+
+      // Brief "OVERDRIVE +50%" / "OVERDRIVE MAX!" banner on the field
+      if (d.chargeBannerTime > 0 && d.chargeBannerText) {
+        ctx.save();
+        ctx.font = `700 ${isNarrow ? 9.5 : 12}px ${PIXEL_FONT}`;
+        ctx.textAlign = "center";
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "#00000D";
+        ctx.fillStyle = d.overdrive >= 100 ? "#DA3124" : "#FCC43C";
+        const cy = Math.round(ly - sprSize * 1.04);
+        ctx.strokeText(d.chargeBannerText, x, cy);
+        ctx.fillText(d.chargeBannerText, x, cy);
         ctx.restore();
       }
 
@@ -1845,8 +2059,47 @@ export class BattleEngine {
     const srcX = (bg.width - srcW) * panFrac;
     ctx.drawImage(bg, srcX, 0, srcW, bg.height, shakeX - 8, shakeY - 6, W + 16, H + 12);
 
-    const spriteSize = Math.round(Math.min(W * 0.36, H * 0.58));
-    const groundY = Math.round(H * 0.84);
+    const isNarrowCut = W <= 600 || H > W * 1.1;
+    const spriteSize = isNarrowCut
+      ? Math.round(Math.min(W * 0.50, H * 0.34))
+      : Math.round(Math.min(W * 0.34, H * 0.58));
+    const groundY = Math.round(isNarrowCut ? H * 0.72 : H * 0.84);
+
+    // Dramatic Crimson-Gold X-Core Overdrive energy backdrop streaks
+    if (partStats.isOverdrive) {
+      ctx.save();
+      const pulse = 0.24 + Math.sin(this.phaseTime * 22) * 0.10;
+      const odGrad = ctx.createLinearGradient(0, 0, W, H);
+      odGrad.addColorStop(0, `rgba(155, 0, 2, ${pulse})`);
+      odGrad.addColorStop(0.5, `rgba(252, 196, 60, ${pulse * 0.65})`);
+      odGrad.addColorStop(1, `rgba(218, 49, 36, ${pulse})`);
+      ctx.fillStyle = odGrad;
+      ctx.fillRect(0, 0, W, H);
+
+      // Angled crimson-gold X-Core banner at top center
+      const bw = Math.min(W * 0.72, 300);
+      const bh = isNarrowCut ? 26 : 32;
+      const bx = Math.round((W - bw) / 2);
+      const by = isNarrowCut ? 16 : 20;
+      const sl = 12;
+      ctx.beginPath();
+      ctx.moveTo(bx + sl, by);
+      ctx.lineTo(bx + bw, by);
+      ctx.lineTo(bx + bw - sl, by + bh);
+      ctx.lineTo(bx, by + bh);
+      ctx.closePath();
+      ctx.fillStyle = "#9B0002";
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "#FCC43C";
+      ctx.stroke();
+      ctx.font = `700 ${isNarrowCut ? 12 : 15}px ${PIXEL_FONT}`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "#FCC43C";
+      ctx.fillText("OVERDRIVE!", W / 2, by + bh / 2 + 1);
+      ctx.restore();
+    }
 
     // ------------------------------------------------------------
     // SHOT 1: ATTACKER (Wind-up -> Fire/Strike -> Recoil)
@@ -2049,8 +2302,8 @@ export class BattleEngine {
     const hitStopEnd = 0.17; // ~60ms crisp hit-stop freeze!
     const inHitStop = !res.evaded && !res.isRepair && t >= hitStart && t < hitStopEnd;
 
-    let dx = defOnRight ? W * 0.73 : W * 0.27;
-    let dy = groundY - spriteSize * 0.90;
+    let dx = isNarrowCut ? W * 0.50 : (defOnRight ? W * 0.54 : W * 0.46);
+    let dy = groundY - spriteSize * 0.94;
     const defPose = {};
 
     const limbOff = LIMB_HIT_OFFSETS[res.hitSlot] || { x: 0, y: 0 };
@@ -2267,8 +2520,7 @@ export class BattleEngine {
       displayHp[s] = Math.round(fromVal + (toVal - fromVal) * drainT);
     }
 
-    const barsX = defOnRight ? W * 0.06 : W * 0.56;
-    this.drawFloatingPartBars(ctx, barsX, H * 0.18, W * 0.38, H * 0.66, target, res.hitSlot, displayHp);
+    this.drawFloatingPartBars(ctx, W, H, target, res.hitSlot, displayHp);
   }
 
   // ============================================================
@@ -2327,46 +2579,100 @@ export class BattleEngine {
     ctx.restore();
   }
 
-  drawFloatingPartBars(ctx, x, y, w, h, droid, highlightSlot, displayHp = null) {
-    const rows = [
-      { slot: "hd", label: "HD" },
-      { slot: "ra", label: "RA" },
-      { slot: "la", label: "LA" },
-      { slot: "lg", label: "LG" },
+  drawFloatingPartBars(ctx, W, H, droid, highlightSlot, displayHp = null) {
+    const isNarrow = W <= 600 || H > W * 1.1;
+    const safeTop = this.getSafeAreaInset("--sat");
+    const safeBot = this.getSafeAreaInset("--sab");
+
+    // Wide 2x2 outer-frame distribution flanking the defender (zero overlap, never clipped on iPhone!)
+    const padX = isNarrow ? 10 : 26;
+    const gapX = isNarrow ? 14 : 24;
+    const cardW = isNarrow
+      ? Math.floor((W - padX * 2 - gapX) / 2)
+      : Math.min(286, Math.round(W * 0.25));
+    const cardH = isNarrow ? 54 : 64;
+    const slant = isNarrow ? 7 : 10;
+
+    const topY = isNarrow ? safeTop + 52 : 76;
+    const botY = isNarrow ? H - safeBot - cardH - 28 : H - cardH - 40;
+    const leftX = padX;
+    const rightX = W - padX - cardW;
+
+    const cards = [
+      { slot: "hd", label: "HEAD",  x: leftX,  y: topY },
+      { slot: "ra", label: "R-ARM", x: rightX, y: topY },
+      { slot: "la", label: "L-ARM", x: leftX,  y: botY },
+      { slot: "lg", label: "LEGS",  x: rightX, y: botY },
     ];
-    const rowH = h / 4;
+
     ctx.save();
-    rows.forEach((r, idx) => {
-      const ry = y + idx * rowH;
-      const cur = displayHp ? displayHp[r.slot] : droid.hp[r.slot];
-      const max = droid.maxHp[r.slot];
-      const ratio = max > 0 ? cur / max : 0;
-      const isHit = r.slot === highlightSlot;
+    for (const c of cards) {
+      const cur = displayHp ? displayHp[c.slot] : droid.hp[c.slot];
+      const max = droid.maxHp[c.slot];
+      const ratio = max > 0 ? clamp01(cur / max) : 0;
+      const isBroken = Boolean(droid.broken[c.slot]);
+      const isHit = c.slot === highlightSlot;
 
-      this.drawPartSilhouetteIcon(ctx, x, ry + 2, r.slot, isHit, droid.broken[r.slot]);
+      const x0 = c.x;
+      const y0 = c.y;
+      const x1 = c.x + cardW;
+      const y1 = c.y + cardH;
 
-      const bx = x + 46;
-      const by = ry + 10;
-      const bw = Math.max(120, w - 58);
-      const bh = 18;
+      // Neopolis angled deep-blue parallelogram plate
+      const pts = [
+        [x0 + slant, y0],
+        [x1, y0],
+        [x1 - slant, y1],
+        [x0, y1],
+      ];
+      this.tracePoly(ctx, pts);
+      const plateGrad = ctx.createLinearGradient(0, y0, 0, y1);
+      plateGrad.addColorStop(0, isHit ? "#132D6B" : "#011347");
+      plateGrad.addColorStop(1, "#000B31");
+      ctx.fillStyle = plateGrad;
+      ctx.fill();
 
-      ctx.fillStyle = "#00000D";
-      ctx.fillRect(bx - 3, by - 3, bw + 6, bh + 6);
-      ctx.fillStyle = "#D99B25";
-      ctx.fillRect(bx - 1, by - 1, bw + 2, bh + 2);
-      ctx.fillStyle = "#000B31";
-      ctx.fillRect(bx + 26, by + 2, bw - 28, bh - 4);
-      ctx.fillStyle = "#FCC43C";
-      ctx.fillRect(bx + 1, by + 1, 24, bh - 2);
-      ctx.fillStyle = "#00000D";
-      ctx.font = '900 11px "Courier New", monospace';
-      ctx.textAlign = "center";
+      // Crisp outer shadow + metallic gold (or crimson on hit/broken) border
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "#00000D";
+      ctx.stroke();
+      ctx.lineWidth = isHit ? 2.4 : 1.8;
+      ctx.strokeStyle = isBroken ? "#DA3124" : isHit ? "#FCC43C" : "#D99B25";
+      ctx.stroke();
+
+      // Header row: Part Label (left) + Numeric HP or BROKEN (right)
+      const innerL = x0 + slant + (isNarrow ? 6 : 10);
+      const innerR = x1 - slant - (isNarrow ? 6 : 10);
+      const labelY = y0 + (isNarrow ? 15 : 18);
+
+      ctx.font = `700 ${isNarrow ? 10 : 12}px ${PIXEL_FONT}`;
+      ctx.textAlign = "left";
       ctx.textBaseline = "middle";
-      ctx.fillText("HP", bx + 13, by + bh / 2 + 0.5);
+      ctx.fillStyle = isHit ? "#FCC43C" : "#E2DBC8";
+      ctx.fillText(c.label, innerL, labelY);
 
-      const fillW = Math.round((bw - 30) * ratio);
+      const valTxt = isBroken ? "BROKEN" : `${cur}/${max}`;
+      ctx.font = `700 ${isNarrow ? 10 : 13}px ${PIXEL_FONT}`;
+      ctx.textAlign = "right";
+      ctx.fillStyle = isBroken ? "#DA3124" : ratio <= 0.25 ? "#DA3124" : "#FCC43C";
+      ctx.fillText(valTxt, innerR, labelY);
+
+      // Metallic-gold -> Crimson HP Tube (ZERO green!)
+      const barX = innerL;
+      const barW = Math.max(60, innerR - innerL);
+      const barY = y0 + (isNarrow ? 29 : 34);
+      const barH = isNarrow ? 15 : 18;
+
+      ctx.fillStyle = "#00000D";
+      ctx.fillRect(barX - 2, barY - 2, barW + 4, barH + 4);
+      ctx.fillStyle = "#0B3B99";
+      ctx.fillRect(barX - 1, barY - 1, barW + 2, barH + 2);
+      ctx.fillStyle = "#01031A";
+      ctx.fillRect(barX, barY, barW, barH);
+
+      const fillW = Math.round(barW * ratio);
       if (fillW > 0) {
-        const hpGrad = ctx.createLinearGradient(0, by + 3, 0, by + bh - 3);
+        const hpGrad = ctx.createLinearGradient(0, barY, 0, barY + barH);
         if (ratio > 0.5) {
           hpGrad.addColorStop(0, "#FCC43C");
           hpGrad.addColorStop(1, "#D99B25");
@@ -2378,21 +2684,11 @@ export class BattleEngine {
           hpGrad.addColorStop(1, "#9B0002");
         }
         ctx.fillStyle = hpGrad;
-        ctx.fillRect(bx + 27, by + 3, fillW, bh - 6);
-        ctx.fillStyle = "rgba(255, 255, 255, 0.35)";
-        ctx.fillRect(bx + 27, by + 3, fillW, 3);
+        ctx.fillRect(barX, barY, fillW, barH);
+        ctx.fillStyle = "rgba(255, 255, 255, 0.32)";
+        ctx.fillRect(barX, barY, fillW, 3);
       }
-
-      const txt = `${cur}/${max}`;
-      ctx.font = '900 18px "Courier New", monospace';
-      ctx.textAlign = "right";
-      ctx.textBaseline = "top";
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = "#00000D";
-      ctx.strokeText(txt, bx + bw, by + bh + 4);
-      ctx.fillStyle = droid.broken[r.slot] ? "#DA3124" : "#E2DBC8";
-      ctx.fillText(txt, bx + bw, by + bh + 4);
-    });
+    }
     ctx.restore();
   }
 
